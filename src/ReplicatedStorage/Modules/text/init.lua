@@ -216,7 +216,9 @@ local function applyShakeEffect(letterFrame, imageLabel)
 	local active = true
 
 	task.spawn(function()
-		while active do
+		-- Parent guard mirrors the corrupt loop: a respawn sweep destroys the
+		-- frame, so the loop must exit instead of writing dead instances forever.
+		while active and letterFrame.Parent do
 			local rx = math.random(-CONFIG.SHAKE_MAGNITUDE, CONFIG.SHAKE_MAGNITUDE)
 			local ry = math.random(-CONFIG.SHAKE_MAGNITUDE, CONFIG.SHAKE_MAGNITUDE)
 			letterFrame.Position = origFrame + UDim2.new(0, rx, 0, ry)
@@ -742,6 +744,33 @@ local function subtitleSingle(str, plr, isLast)
 		end
 		task.wait(0.25)
 		currentHeaderFrame:Destroy()
+		currentHeaderFrame = nil
+	end
+end
+
+-- Respawn/teardown sweep: destroys any live subtitle + header frames so a
+-- reset mid-conversation never leaves stale lines behind. In-flight
+-- typewriter tasks keep writing into the destroyed frames (harmless,
+-- invisible) and no-op on their final Destroy; the shake-loop Parent guard
+-- above lets orphaned shake loops exit on their own.
+function module.ClearSubtitles(plr: Player)
+	if not plr then
+		return
+	end
+	local playerGui = plr:FindFirstChild("PlayerGui")
+	local cutscene = playerGui and playerGui:FindFirstChild("CutsceneUI")
+	local container = cutscene and cutscene:FindFirstChild("SubtitleContainer")
+	if container then
+		for _, child in ipairs(container:GetChildren()) do
+			if child:IsA("GuiObject") then
+				child:Destroy()
+			end
+		end
+	end
+	if currentHeaderFrame then
+		pcall(function()
+			(currentHeaderFrame :: Instance):Destroy()
+		end)
 		currentHeaderFrame = nil
 	end
 end

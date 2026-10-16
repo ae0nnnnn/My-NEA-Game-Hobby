@@ -11,6 +11,8 @@ local MovementData = require(RSModules.Movement.Data)
 -- true stamina, so we can never request a paid action the server can't afford.
 local lastSeenStamina = setmetatable({}, { __mode = "k" })
 local inFlightStamina = setmetatable({}, { __mode = "k" })
+local lastSeenMana = setmetatable({}, { __mode = "k" })
+local inFlightMana = setmetatable({}, { __mode = "k" })
 
 
 
@@ -101,7 +103,9 @@ function module.CheckStamina(char, action)
 
 
 	if action == "Dodge" then
-		if Stamina >= 20 then
+		local available = lastSeenStamina[char] - (inFlightStamina[char] or 0)
+		if available >= 20 then
+			inFlightStamina[char] = (inFlightStamina[char] or 0) + 20
 			Fail = false
 			return Fail
 		else
@@ -112,7 +116,9 @@ function module.CheckStamina(char, action)
 	end
 
 	if action == "Swing" then
-		if Stamina >= 2 then
+		local available = lastSeenStamina[char] - (inFlightStamina[char] or 0)
+		if available >= 2 then
+			inFlightStamina[char] = (inFlightStamina[char] or 0) + 2
 			Fail = false
 			return Fail
 		else
@@ -149,6 +155,52 @@ function module.CheckStamina(char, action)
 	end
 
 	return Fail
+end
+
+-- Client prediction mirror of server ManageCosts: validates signed deltas
+-- against (lastSeen - inFlight) per pool and reserves on pass, so rapid
+-- skill chains can't outrun replication and trip the server gate.
+-- Returns true on failure (don't fire), false on success.
+function module.CheckCosts(char, skillData)
+	local costs = skillData and skillData.Costs
+	if not costs then
+		return false
+	end
+
+	local stamina = char:GetAttribute("Stamina") or 0
+	local mana = char:GetAttribute("Mana") or 0
+	if lastSeenStamina[char] ~= stamina then
+		lastSeenStamina[char] = stamina
+		inFlightStamina[char] = 0
+	end
+	if lastSeenMana[char] ~= mana then
+		lastSeenMana[char] = mana
+		inFlightMana[char] = 0
+	end
+
+	local dStam = costs.Stamina or 0
+	local dMana = costs.Mana or 0
+	local dMF = costs.MF or 0
+	if dStam > 0 then dStam = -dStam end
+	if dMana > 0 then dMana = -dMana end
+
+	if dStam < 0 and (lastSeenStamina[char] - (inFlightStamina[char] or 0)) < -dStam then
+		return true
+	end
+	if dMana < 0 and (lastSeenMana[char] - (inFlightMana[char] or 0)) < -dMana then
+		return true
+	end
+	-- MF gains never block prediction: the server clamps to max and punishes
+	-- the decay timer instead (see ManageCosts overflow branch).
+	_ = dMF
+
+	if dStam ~= 0 then
+		inFlightStamina[char] = (inFlightStamina[char] or 0) + (-dStam)
+	end
+	if dMana ~= 0 then
+		inFlightMana[char] = (inFlightMana[char] or 0) + (-dMana)
+	end
+	return false
 end
 
 

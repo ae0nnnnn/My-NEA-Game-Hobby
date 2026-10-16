@@ -39,6 +39,35 @@ local currentItemSelected = nil
 local isDraggingItem = false
 local currentMousePos = nil
 
+-- Server pushes disagree on the 2nd arg shape: most send Accessories,
+-- GetInventory/LoadInventory send Skills. The old `Hat ~= nil` test
+-- misfired whenever no hat was equipped (nil key == absent key) and wiped
+-- skills with an equip dict. Any equipped slot proves Accessories; an
+-- ambiguous empty table keeps old skills instead of clobbering.
+local ACCESSORY_SLOTS = { "Hat", "Face", "Torso", "Legs", "Artefacts", "Rings", "Collar" }
+
+local function isAccessoriesDict(t): boolean
+	if typeof(t) ~= "table" then
+		return false
+	end
+	for _, slotName in ipairs(ACCESSORY_SLOTS) do
+		if t[slotName] ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+local function pickSkills(incoming, fallback)
+	if isAccessoriesDict(incoming) then
+		return fallback
+	end
+	if typeof(incoming) == "table" and next(incoming) == nil then
+		return fallback
+	end
+	return incoming
+end
+
 local plr = game.Players.LocalPlayer
 
 print("InventoryClient loaded, gui=", playerGUI and playerGUI:FindFirstChild("Inventory"))
@@ -181,39 +210,37 @@ local function inputEnded(input, processed)
 	end
 end
 
-bag.MouseEnter:Connect(function()
-	inventory_module.HoverFrameChange(true, bag)
-end)
+local function bindHover()
+	bag.MouseEnter:Connect(function()
+		inventory_module.HoverFrameChange(true, bag)
+	end)
 
-bag.MouseLeave:Connect(function()
-	if isDraggingItem == false then
-		inventory_module.HoverFrameChange(false)
-	end
-end)
+	bag.MouseLeave:Connect(function()
+		if isDraggingItem == false then
+			inventory_module.HoverFrameChange(false)
+		end
+	end)
 
-for _, slot in pairs(hotbar:GetChildren()) do
-	if slot:IsA("ImageButton") then
-		slot.MouseEnter:Connect(function()
-			inventory_module.HoverFrameChange(true, slot)
-		end)
-		slot.MouseLeave:Connect(function()
-			if isDraggingItem == false then
-				inventory_module.HoverFrameChange(false)
-			end
-		end)
+	for _, slot in pairs(hotbar:GetChildren()) do
+		if slot:IsA("ImageButton") then
+			slot.MouseEnter:Connect(function()
+				inventory_module.HoverFrameChange(true, slot)
+			end)
+			slot.MouseLeave:Connect(function()
+				if isDraggingItem == false then
+					inventory_module.HoverFrameChange(false)
+				end
+			end)
+		end
 	end
 end
 
+bindHover()
+
 local function refresh(inventory, skills)
 	currentInventory = inventory or currentInventory
-	currentSkills = skills or currentSkills
 	-- InventoryEvent currently fires (Inventory, Accessories) — handle both shapes
-	if skills and typeof(skills) == "table" and skills.Hat ~= nil then
-		-- second arg is Accessories dict, not Skills array — keep old skills
-		skills = currentSkills
-	else
-		currentSkills = skills or currentSkills
-	end
+	currentSkills = pickSkills(skills, currentSkills)
 	inventory_module.BagLoad(bag, backpack, currentInventory, currentSkills, itemTemplate)
 	inventory_module.HotbarLoad(hotbar, backpack, currentInventory, currentSkills)
 end
@@ -225,7 +252,7 @@ if GetInventory then
 	end)
 	if ok and inv then
 		-- GetInventory may return (Inventory, Skills) or (Inventory, Skills, Accessories)
-		if typeof(skl) == "table" and skl.Hat ~= nil then
+		if isAccessoriesDict(skl) then
 			-- skl is Accessories, ignore
 			refresh(inv, currentSkills)
 		else
@@ -242,12 +269,30 @@ end
 InventoryEvent.OnClientEvent:Connect(function(action, a, b)
 	if action == "InventoryChanged" then
 		-- a = Inventory, b = Accessories or Skills (handle both)
-		if b and typeof(b) == "table" and b.Hat ~= nil then
-			refresh(a, currentSkills)
-		else
-			refresh(a, b or currentSkills)
-		end
+		refresh(a, pickSkills(b, currentSkills))
 	end
+end)
+
+-- GUI survival: if the Inventory gui ever resets on respawn (e.g. someone
+-- re-enables ResetOnSpawn), every cached ref + hover binding dies with it.
+-- Re-point refs, rebind, repaint. Normally a no-op (refs unchanged).
+player.CharacterAdded:Connect(function()
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if not pg then return end
+	local g = pg:WaitForChild("Inventory", 10)
+	if not g then return end
+	local newBag = g:WaitForChild("BAG", 10)
+	local newHotbar = g:WaitForChild("HOTBAR", 10)
+	local newDragger = g:WaitForChild("SLOT_DRAGGER", 10)
+	if not (newBag and newHotbar and newDragger) then return end
+	if newBag == bag and newHotbar == hotbar then return end
+	playerGUI = pg
+	gui = g
+	bag, hotbar, slotDragger = newBag, newHotbar, newDragger
+	local newTemplate = newBag:WaitForChild("ItemTemplate", 10)
+	if newTemplate then itemTemplate = newTemplate end
+	bindHover()
+	refresh(currentInventory, currentSkills)
 end)
 
 UIS.InputBegan:Connect(inputBegan)

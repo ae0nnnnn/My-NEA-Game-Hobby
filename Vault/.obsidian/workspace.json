@@ -1,0 +1,221 @@
+{
+  "main": {
+    "id": "71c353e626e1b60f",
+    "type": "split",
+    "children": [
+      {
+        "id": "a1c5272e3a6d6605",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "daa8ab74065e1944",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "Documentation/Plan - Resonators, Weapon Objects, Durability-Break and Weapon Modding.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "Plan - Resonators, Weapon Objects, Durability-Break and Weapon Modding"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "e89e2168b4a89c85",
+    "type": "split",
+    "children": [
+      {
+        "id": "b537c85dab049c35",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "0399a5b1bacb219b",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "0335f3e7f1eeea3f",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "466374e30df0b35e",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {},
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 241.01953125,
+    "collapsed": true
+  },
+  "right": {
+    "id": "1de6324dab47243d",
+    "type": "split",
+    "children": [
+      {
+        "id": "dcbc07a4389dc4ac",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "06ddf61ed08b2435",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "586f73e74cabf35c",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "83315aa1f0562335",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "751c6a7032701f54",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "d0581d2e731a0ce5",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "daa8ab74065e1944",
+  "lastOpenFiles": [
+    "Documentation/Plan - Idle Idles (AFK Cinema).md",
+    "Documentation/Networking Bridge - Design Option.md",
+    "Documentation/Test Log - Working Tree Verification.md",
+    "Documentation/Plan - DMC Style Meter, Speed Rebalance and Stamina Economy.md",
+    "Documentation/Movement Plan - Ground Bounce and Roll.md",
+    "Decision Logs/AGL Balance Pass and Dodge Anti-Cheat.md",
+    "Documentation/TODO - Combat Punish Pass (Parry-Dodge-Cancel).md",
+    "Documentation/Plan - SubStats, Signed Costs and MF Flaw System.md",
+    "Documentation/Completed/Movement Overhaul - Wallrun, Double Jump, Data Module.md",
+    "Documentation/Completed/Movement Plan - Crouch Flow-Kill and Slide.md",
+    "Documentation/Completed/Movement Speed Scaling, AGL and Anti-Cheat.md",
+    "Documentation/Time.md",
+    "Documentation/the Great NPC Rebirth -- Brain Transplant, Optimsations, Division of Labour and actually using our legs.md",
+    "Documentation/Stats Mega-Tree and Spell Mastery - Design.md",
+    "Documentation/CombatTimings - Stun and Swing Audit.md",
+    "Documentation/Template set up argument -.md",
+    "Documentation/Stubs/mthod 1.md",
+    "Documentation/Stubs/Enemy AI System - Full Design.md",
+    "Documentation/Stubs",
+    "Decision Logs/Adopt Fusion for Client UI.md",
+    "Documentation/Completed/Inventory-Location-Contract.md",
+    "Documentation/Completed/Hyprparry retune.md",
+    "Documentation/Completed/AP Frames - Multihit Parrying.md",
+    "Documentation/Completed",
+    "Misc/MX Master 3S Bluetooth Fix - Arch.md",
+    "Misc/Migrate NeKoRoSHELL to Caelestia-AW.md",
+    "Decision Logs/Double Jump Stamina and IsLow Centralization.md",
+    "Misc/Celeste Freezing - Diagnosis and Fix Plan.md",
+    "Misc",
+    "Pasted image 20260822123346.png",
+    "Decision Logs",
+    "Documentation"
+  ]
+}

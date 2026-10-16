@@ -38,6 +38,7 @@ export type ElementObject = ElementBase<any>
 
 export type PLRData = {
 	_cleaned: boolean?,
+	Party: PartyInfo?,
 	IsReady: boolean,
 	Highlight: Highlight?,
 	HasMoved: boolean,
@@ -89,6 +90,15 @@ export type PLRMethods = {
 }
 
 export type PLR = PLRData & PLRMethods
+
+---------------------------------------------
+-- Party (session-only, owned by PartyService)
+---------------------------------------------
+
+export type PartyInfo = {
+	ID: string,
+	IsOwner: boolean,
+}
 
 ---------------------------------------------
 -- NPC
@@ -145,5 +155,21 @@ export type NPCMethods = {
 }
 
 export type NPC = NPCData & NPCMethods
+
+---------------------------------------------
+-- Status check options (combat states)
+---------------------------------------------
+
+-- Options for Helpful.CheckForStatus. All fields optional; nil behaves as
+-- true (respect the defence). Pass false to pierce: CheckHyprArmour = false
+-- skips SuperArmour too (cascade, no need to set both).
+export type StatusCheckOptions = {
+	CheckBlocking: boolean?,
+	CheckParrying: boolean?,
+	CheckDodging: boolean?,
+	CheckHyprParry: boolean?,
+	CheckHyprArmour: boolean?,
+	CheckSuperArmour: boolean?,
+}
 
 return module

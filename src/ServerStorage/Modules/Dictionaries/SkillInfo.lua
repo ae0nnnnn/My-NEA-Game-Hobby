@@ -1,3 +1,6 @@
+-- Costs: signed deltas. Negative = spend, positive = fatigue gain (MF only).
+-- Example: Costs = { Stamina = -15, Mana = -15, MF = 15 }.
+-- Legacy positive Stamina/Mana values warn and are treated as spends.
 local SkillInfo = {}
 
 SkillInfo.Elements = {
@@ -68,8 +71,16 @@ SkillInfo.Stats = {
 			ParryInterupt = false,
 			CanParry = true,
 			CanHyprParry = false,
+			-- HitType drives NPC defence: "Multi" skills (held hitboxes like
+			-- this storm) Zare re-rolled while the intent persists; anything
+			-- absent reads as "Single" (one roll per intent), so M1/Blink and
+			-- the Name = "" placeholders need no entry.
+			HitType = "Multi",
+			Cooldown = 8,
 			Costs = {
-				Stamina = 15,
+				Stamina = -15,
+				Mana = -15,
+				MF = 15,
 			},
 		},
 	},

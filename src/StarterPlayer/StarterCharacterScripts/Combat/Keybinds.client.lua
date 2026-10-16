@@ -365,28 +365,59 @@ RunService.RenderStepped:Connect(function()
 end)
 	
 
+-- M1 hold state for the hold-to-swing resend loop below.
+local m1Held = false
+
 uis.InputBegan:Connect(function(input)
 	if isActuallyTyping() then return end
 	if char:GetAttribute("IsTransforming") then return end
 
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		m1Held = true
 
 		print(moveentobj)
 		if moveentobj == nil then moveentobj = Movement.GetMovementObj(plr) end
 		print(plr)
-		
-		 
-			if EnemyCheck(enemy) and AirBorneStates[char.Humanoid:GetState()] then
-				print("passed 2")
-				combatEvent:FireServer("Blink", enemy)
-			elseif moveentobj.States.IsCrouching then
-				print("Once i make the backstab logic this is where it woiuld be")
 
-			else
-				print("STandardswong1")
+		if EnemyCheck(enemy) and AirBorneStates[char.Humanoid:GetState()] then
+			print("passed 2")
+			combatEvent:FireServer("Blink", enemy)
+		elseif moveentobj.States.IsCrouching then
+			print("Once i make the backstab logic this is where it woiuld be")
+
+		else
+			print("STandardswong1")
+			combatEvent:FireServer("Swing")
+		end
+
+	end
+end)
+
+uis.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		m1Held = false
+	end
+end)
+
+-- Hold-to-swing (Type Soul pattern): while M1 is held, resend at 0.1s. The
+-- server single-slot queue turns resends into chained swings; release stops
+-- them with no stuck state. Plain Swing only — no hold-to-blink spam.
+-- Run-token guarded like StaminaBars: this script re-runs every spawn, stale
+-- loops exit instead of idling forever.
+local keybindsRunId = (script:GetAttribute("RunId") or 0) + 1
+script:SetAttribute("RunId", keybindsRunId)
+task.spawn(function()
+	while true do
+		task.wait(0.1)
+		if script:GetAttribute("RunId") ~= keybindsRunId then
+			return
+		end
+		if m1Held and not isActuallyTyping() and char and char.Parent then
+			local h = char:FindFirstChildOfClass("Humanoid")
+			if h and h.Health > 0 and not char:GetAttribute("IsTransforming") then
 				combatEvent:FireServer("Swing")
 			end
-		
+		end
 	end
 end)
 

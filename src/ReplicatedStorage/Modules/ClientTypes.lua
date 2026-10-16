@@ -18,6 +18,10 @@ export type MovementObjData = {
 		IsCrouching: boolean, -- Is crouching
 		ISSliding: boolean, -- Is sliding
 		IsResting: boolean, -- Is resting
+		-- Landing-window stub (bounce/roll plan): stamped on Landed.
+		JustLandedAt: number?, -- os.clock of the last Landed frame
+		LastFallSpeed: number?, -- downward entry speed at that Landed
+		WasDiving: boolean?, -- camera pitched down through the fall
 	},
 
 	_attributeSignals: { [string]: any },

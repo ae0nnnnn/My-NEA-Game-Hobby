@@ -90,6 +90,13 @@ function StatusEffectsModule.ApplyStatusEffect(char,npc,effectName, stacks, Dura
         }
         ActiveStatusEffects[identifier][effectName] = newEffect
     end
+    -- StatesViewer mirrors (display-only, tick() base; cleared on remove below).
+    do
+        local dur = ActiveStatusEffects[identifier][effectName].Duration
+        local st = ActiveStatusEffects[identifier][effectName].Stacks
+        char:SetAttribute("Status_" .. effectName, st)
+        char:SetAttribute("Status_" .. effectName .. "Expire", tick() + dur)
+    end
 
     if plr then UI_Update_Event:FireClient(plr, "StatusEffectAdded", effectName, stacks)  end
     --VFX_Event:FireAllClients("CombatEffects", effectInfo.VFX, char.HumanoidRootPart.Position)
@@ -113,6 +120,9 @@ function StatusEffectsModule.RemoveStatusEffect(char,npc, effectName)
         print(effectName)
         if effect.Name == effectName then
             ActiveStatusEffects[identifier][i] = nil
+            -- StatesViewer mirror clear (pairs with the set above).
+            char:SetAttribute("Status_" .. effectName, nil)
+            char:SetAttribute("Status_" .. effectName .. "Expire", nil)
             if plr then UI_Update_Event:FireClient(plr, "StatusEffectRemoved", effectName) end
             break
         end

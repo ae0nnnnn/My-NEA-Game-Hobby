@@ -1,6 +1,18 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
 local ServerScriptService = game:GetService("ServerScriptService")
+
+-- Custom UI (Inventory, HealthBar) is built to persist: InventoryClient runs
+-- once from StarterPlayerScripts and caches its refs, so a GUI reset on
+-- respawn would orphan it (dead bag/drag). The Inventory GUI itself isn't
+-- Rojo-synced, so this repo-side loop is the durable fix. There is no
+-- global setter: ResetOnSpawn is per-GUI.
+for _, gui in ipairs(StarterGui:GetChildren()) do
+	if gui:IsA("LayerCollector") then
+		gui.ResetOnSpawn = false
+	end
+end
 
 local ProfileStore = require(ServerScriptService.Data.Modules.ProfileStore)
 

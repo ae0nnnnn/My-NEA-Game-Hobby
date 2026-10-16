@@ -7,10 +7,22 @@ local Events = RS.Events
 local StaminaEvent = Events.Stamina
 
 local MovementData = require(RS.Modules.Movement.Data)
+local ServerTypes = require(SSModules.ServerTypes)
+
+type StatusCheckOptions = ServerTypes.StatusCheckOptions
 
 local WeaponsModels = RS.Models.Weapons
 
-local BlockingModule = require(script.Parent.Parent.BlockModule)
+-- Lazy to break the Helpful <-> BlockModule <-> PassiveManger require cycle
+-- (BlockModule top-level requires PassiveManger, which top-level requires
+-- Helpful). A top-level require here would load a half-initialized BlockModule.
+local _BlockingModule: any = nil
+local function BlockingModule()
+	if _BlockingModule == nil then
+		_BlockingModule = require(script.Parent.Parent.BlockModule)
+	end
+	return _BlockingModule
+end
 local Combat_Data = require(SSModules.Combat.Data.CombatData)
 local SkillInfo = require(SSModules.Dictionaries.SkillInfo)
 
@@ -49,6 +61,8 @@ function module.DamageDealer(char :Model, damage)
 		local downtime = MaxdownTime - (Reduction_Range * (END/ (END + K_Time)))
 		module.Ragdoll(char,downtime)
 		char:SetAttribute("Downed", true)
+		-- StatesViewer stamp (display-only, tick() base).
+		char:SetAttribute("DownExpire", tick() + downtime)
 
 		-- TODO: Create a functiuon that creates the prox prompt for downed enemies 
 		task.delay(downtime, function()
@@ -63,7 +77,6 @@ function module.ChangeWeapon(plr, char, torso)
 	char:SetAttribute("Stunned", false)
 	char:SetAttribute("Swing", false)
 	char:SetAttribute("Attacking", false)
-	char:SetAttribute("Iframes", false)
 	char:SetAttribute("IsBlocking", false)
 	char:SetAttribute("HoldingBlock", false)
 	char:SetAttribute("Mode1", false)
@@ -202,17 +215,53 @@ function module.ClearGlobalMults(char)
 	module.SetGlobalSpeedMult(char, 1)
 end
 
+-- Central defaults for the combat states (HyprArmour, SuperArmour, Casting,
+-- TrueStun, TrueRagdoll). Only-if-nil writes: safe on re-wrap, never clobbers
+-- a live window. Called from plr SetupStates + npc.new; models that skip both
+-- still behave because a nil attribute reads as falsy in every gate.
+function module.EnsureCombatStates(char)
+	if not char then
+		return
+	end
+	if char:GetAttribute("HyprArmour") == nil then
+		char:SetAttribute("HyprArmour", false)
+	end
+	if char:GetAttribute("SuperArmour") == nil then
+		char:SetAttribute("SuperArmour", false)
+	end
+	if char:GetAttribute("Casting") == nil then
+		char:SetAttribute("Casting", false)
+	end
+	if char:GetAttribute("TrueStun") == nil then
+		char:SetAttribute("TrueStun", false)
+	end
+	if char:GetAttribute("TrueRagdoll") == nil then
+		char:SetAttribute("TrueRagdoll", false)
+	end
+	if char:GetAttribute("FightingMomentum") == nil then
+		char:SetAttribute("FightingMomentum", false)
+	end
+end
+
 function module.CheckForStatus(
     eChar,
     char,
     npc,
     blockingDamage,
     hitPos,
-    CheckForBlocking,
-    CheckForParrying,
-    checkForDodging,
-    checkForHyprParry
+    opts: StatusCheckOptions?
 )
+    -- Tolerate legacy positional-bool callers during migration: anything that
+    -- is not a table means "all defences on".
+    local o: StatusCheckOptions = if typeof(opts) == "table" then opts else {}
+
+    local CheckForBlocking = o.CheckBlocking ~= false
+    local CheckForParrying = o.CheckParrying ~= false
+    local checkForDodging = o.CheckDodging ~= false
+    local checkForHyprParry = o.CheckHyprParry ~= false
+    local checkForHyprArmour = o.CheckHyprArmour ~= false
+    local checkForSuperArmour = o.CheckSuperArmour ~= false
+
     if eChar.Humanoid.Health <= 0 or eChar:GetAttribute("Iframes") then
         return true, "HitLanded"
     end
@@ -222,14 +271,14 @@ function module.CheckForStatus(
 
     if checkForHyprParry and not stop then
         if eChar:GetAttribute("HyprParry") then
-            Result = BlockingModule.HyprParrying(char, eChar, hitPos, npc)
+            Result = BlockingModule().HyprParrying(char, eChar, hitPos, npc)
             stop = true
         end
     end
 
     if CheckForParrying and not stop then
         if eChar:GetAttribute("Parrying") then
-            Result = BlockingModule.Parrying(char, eChar, hitPos, npc)
+            Result = BlockingModule().Parrying(char, eChar, hitPos, npc)
             stop = true
         end
     end
@@ -238,22 +287,40 @@ function module.CheckForStatus(
         local DefenderIdentifier = Players:GetPlayerFromCharacter(eChar) or npc
         local APWindow = DefenderIdentifier and Combat_Data.APFrames[DefenderIdentifier]
         if APWindow and tick() < APWindow then
-            Result = BlockingModule.APParrying(char, eChar, hitPos, npc)
+            Result = BlockingModule().APParrying(char, eChar, hitPos, npc)
             stop = true
         end
     end
 
     if CheckForBlocking and not stop then
         if eChar:GetAttribute("IsBlocking") and module.CheckInFront(char, eChar) then
-            Result = BlockingModule.Blocking(char, eChar, blockingDamage, hitPos)
+            Result = BlockingModule().Blocking(char, eChar, blockingDamage, hitPos)
             stop = true
         end
     end
 
     if checkForDodging and not stop then
         if eChar:GetAttribute("Dodging") then
-            BlockingModule.Dodging(char, eChar, hitPos)
+            Result = BlockingModule().Dodging(char, eChar, hitPos) or "Dodged"
             stop = true
+        end
+    end
+
+    -- Armour eats stun, never damage: callers still apply DamageDealer on
+    -- these results and skip the Stun call. Evaluated last so parry / block /
+    -- dodge (the harder reads) win. checkForHyprArmour = false pierces both
+    -- (cascade, no need to set both). Super is single-charge (consumed on
+    -- absorb); Hypr persists until its window clears it.
+    if checkForHyprArmour and not stop then
+        if eChar:GetAttribute("HyprArmour") then
+            return true, "HyprArmoured"
+        end
+    end
+
+    if checkForHyprArmour and checkForSuperArmour and not stop then
+        if eChar:GetAttribute("SuperArmour") then
+            eChar:SetAttribute("SuperArmour", false)
+            return true, "SuperArmoured"
         end
     end
 
@@ -320,12 +387,14 @@ function module.CalculateCrit(DEX_Points)
 end
 
 function module.Ragdoll(char, ragdollTime)
+	if char:GetAttribute("IsRagdoll") then
+		return
+	end
+	-- Synchronous guard+set: same-frame double threads can't both slip past.
+	char:SetAttribute("IsRagdoll", true)
 	task.spawn(function()
-		if char:GetAttribute("IsRagdoll") then
-			return
-		end
-
-		char:SetAttribute("IsRagdoll", true)
+		-- StatesViewer stamp (display-only, tick() base).
+		char:SetAttribute("RagdollExpire", tick() + ragdollTime)
 		task.wait(ragdollTime)
 		char:SetAttribute("IsRagdoll", false)
 		char:SetAttribute("Iframes", true)
@@ -333,17 +402,27 @@ function module.Ragdoll(char, ragdollTime)
 		char:SetAttribute("Iframes", false)
 	end)
 end
+-- Delay-on-spend: every successful spend restarts the regen clock. Failures
+-- (not enough stamina) never bump -- rejected inputs cost nothing.
+local function BumpStamTimer(char)
+	pcall(function()
+		char:SetAttribute("StopTime_Stam", os.clock())
+	end)
+end
+
 function module.ManageStamina(char, action, skillName)
     local Stamina = char:GetAttribute("Stamina")
     local Fail = false
     local plr = Players:GetPlayerFromCharacter(char)
 
-	if not plr then return false end  --> npcs dont need to pay stamina
+	-- NPC ignore path: NPCs pay no Stamina costs, MF is their only resource.
+	if not plr then return false end
 
     if action == "Dodge" then
         if Stamina >= 20 then
             Fail = false
             char:SetAttribute("Stamina", (Stamina - 20))
+			BumpStamTimer(char)
 			print(char:GetAttribute("Stamina"))
             return Fail
         else
@@ -357,6 +436,7 @@ function module.ManageStamina(char, action, skillName)
         if Stamina >= 2 then
             Fail = false
             char:SetAttribute("Stamina", (Stamina - 2))
+			BumpStamTimer(char)
             return Fail
         else
             Fail = true
@@ -369,11 +449,17 @@ function module.ManageStamina(char, action, skillName)
 
     if action == "Skill" then
         local skillData = skillName and SkillInfo.getSkill(skillName)
-        local cost = skillData and skillData.Costs and skillData.Costs.Stamina or 0
+        local rawCost = skillData and skillData.Costs and skillData.Costs.Stamina or 0
+        -- Signed-costs guard: positive legacy values are costs, not heals.
+        local cost = if rawCost < 0 then -rawCost else rawCost
+        if cost ~= rawCost then
+            warn(string.format("[Costs] legacy positive Stamina cost for %s, treating as %d", tostring(skillName), cost))
+        end
 
         if Stamina >= cost then
             Fail = false
             char:SetAttribute("Stamina", (Stamina - cost))
+			BumpStamTimer(char)
             return Fail
         else
             Fail = true
@@ -389,6 +475,7 @@ function module.ManageStamina(char, action, skillName)
         if Stamina >= cost then
             Fail = false
             char:SetAttribute("Stamina", (Stamina - cost))
+			BumpStamTimer(char)
             return Fail
         else
             print(char, "Did not have enough stamina to climb")
@@ -402,6 +489,7 @@ function module.ManageStamina(char, action, skillName)
         if Stamina >= cost then
             Fail = false
             char:SetAttribute("Stamina", (Stamina - cost))
+			BumpStamTimer(char)
             return Fail
         else
             Fail = true
@@ -417,6 +505,7 @@ function module.ManageStamina(char, action, skillName)
         if Stamina >= 5 then -- Change 5 to your preferred drain amount per tick
             Fail = false
             char:SetAttribute("Stamina", (Stamina - 5))
+			BumpStamTimer(char)
             return Fail
         else
             Fail = true
@@ -425,6 +514,113 @@ function module.ManageStamina(char, action, skillName)
     end
 
     return Fail
+end
+
+local function BumpManaTimer(char)
+	pcall(function()
+		char:SetAttribute("StopTime_Mana", os.clock())
+	end)
+end
+
+local function BumpMFTimer(char)
+	pcall(function()
+		char:SetAttribute("StopTime_MF", os.clock())
+	end)
+end
+module.BumpMFTimer = BumpMFTimer
+
+-- Overflow punish: flat extra seconds stacked onto StopTime_MF when a cast
+-- overflows the MF cap (clamped, never blocks). Tune to taste.
+local MF_OVERFLOW_PUNISH = 5
+
+-- Signed costs: Costs = { Stamina = -15, Mana = -15, MF = +15 }.
+-- Negative = spend, positive = fatigue gain (MF only). Atomic: validates
+-- everything first, applies only on full pass, so a failed cast leaves all
+-- pools untouched. Returns true on failure (could not afford / MF capped),
+-- false on success -- same convention as ManageStamina.
+-- Legacy guard: positive Stamina/Mana values warn and are treated as spends.
+function module.ManageCosts(char, skillName)
+	local skillData = skillName and SkillInfo.getSkill(skillName)
+	local costs = skillData and skillData.Costs
+	if not costs then
+		return false
+	end
+
+	local plr = Players:GetPlayerFromCharacter(char)
+	-- NPC path: Stamina/Mana pools don't exist on NPCs, but MF is their
+	-- resource (npc.lua defaults) and SlashStorm (their cast) declares an
+	-- MF cost. Validate + apply the MF delta only. Same convention:
+	-- true = could not afford, false = charged.
+	if not plr then
+		local npcMF = char:GetAttribute("MF") or 0
+		local npcMaxMF = char:GetAttribute("MaxMF") or 0
+		local npcDMF = costs.MF or 0
+		if npcDMF < 0 and npcMF < -npcDMF then
+			return true
+		end
+		if npcDMF ~= 0 then
+			if npcDMF > 0 and npcMF + npcDMF > npcMaxMF then
+				char:SetAttribute("MF", npcMaxMF)
+			else
+				char:SetAttribute("MF", npcMF + npcDMF)
+			end
+			BumpMFTimer(char)
+		end
+		return false
+	end
+
+	local stamina = char:GetAttribute("Stamina") or 0
+	local mana = char:GetAttribute("Mana") or 0
+	local mf = char:GetAttribute("MF") or 0
+	local maxMF = char:GetAttribute("MaxMF") or 0
+
+	local dStam = costs.Stamina or 0
+	local dMana = costs.Mana or 0
+	local dMF = costs.MF or 0
+
+	if dStam > 0 then
+		warn(string.format("[Costs] legacy positive Stamina cost for %s, treating as %d", tostring(skillName), dStam))
+		dStam = -dStam
+	end
+	if dMana > 0 then
+		warn(string.format("[Costs] legacy positive Mana cost for %s, treating as %d", tostring(skillName), dMana))
+		dMana = -dMana
+	end
+
+	-- Validate spends before touching anything. MF gains never block --
+	-- overflow clamps to max and punishes the decay timer instead.
+	if dStam < 0 and stamina < -dStam then
+		if plr then StaminaEvent:FireClient(plr, 10) end
+		return true
+	end
+	if dMana < 0 and mana < -dMana then
+		if plr then StaminaEvent:FireClient(plr, 10) end
+		return true
+	end
+
+	-- Apply + bump only touched pools.
+	if dStam ~= 0 then
+		char:SetAttribute("Stamina", stamina + dStam)
+		BumpStamTimer(char)
+	end
+	if dMana ~= 0 then
+		char:SetAttribute("Mana", mana + dMana)
+		BumpManaTimer(char)
+	end
+	if dMF ~= 0 then
+		if dMF > 0 and mf + dMF > maxMF then
+			char:SetAttribute("MF", maxMF)
+			BumpMFTimer(char)
+			pcall(function()
+				char:SetAttribute("StopTime_MF", os.clock() + MF_OVERFLOW_PUNISH)
+			end)
+		else
+			char:SetAttribute("MF", mf + dMF)
+			BumpMFTimer(char)
+		end
+	end
+
+	return false
 end
 
 function module.RefundStamina(char, action)
@@ -440,10 +636,10 @@ function module.RefundStamina(char, action)
 	end
 
 	if action == "ExSprint" then
-		local drain = 5
-		while Stamina >=  drain do
-			char:SetAttribute("Stamina",(Stamina - 5))
-		end
+		-- Was `while Stamina >= drain` on a never-updated local: infinite loop
+		-- spamming the same SetAttribute. Single write to the same end state.
+		local current = char:GetAttribute("Stamina") or 0
+		char:SetAttribute("Stamina", current % 5)
 	end
 
 end

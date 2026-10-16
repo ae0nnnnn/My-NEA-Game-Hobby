@@ -6,7 +6,19 @@ local ServerStorage = game:GetService("ServerStorage")
 local npc = require(ServerStorage.Modules.Objects.npc)
 
 
-local pain= npc.new("TestNPC")
+local pain = npc.new("TestNPC") -- SmallFry (solo for regen/casting tests; uncomment tier lineup below when done)
+-- local elite = npc.new("TestNPC2") -- Elite
+-- local boss = npc.new("Asmondaios") -- Boss
+
+-- Spread them so they don't stack on the same spawn point.
+-- pcall(function()
+-- 	if elite and elite.Character then
+-- 		elite.Character.HumanoidRootPart.CFrame += Vector3.new(10, 0, 0)
+-- 	end
+-- 	if boss and boss.Character then
+-- 		boss.Character.HumanoidRootPart.CFrame += Vector3.new(20, 0, 0)
+-- 	end
+-- end)
 -- DEBUG solo: pack disabled for debugging so you don't get jumped (re-enable below when done)
 -- local HRP = pain.Character.HumanoidRootPart
 -- local debugSpawnCFrame = HRP.CFrame + Vector3.new(15, 0, 0)
@@ -20,8 +32,10 @@ local pain= npc.new("TestNPC")
 -- for _, packMemberNpc in ipairs(debugBanditPackMembers) do
 -- 	packMemberNpc:Start()
 -- end
-pain:Start()
-print("DEBUG solo SmallFry spawned (pack disabled)")
+if pain then pain:Start() end
+-- if elite then elite:Start() end
+-- if boss then boss:Start() end
+print("DEBUG solo SmallFry spawned (tier lineup commented out for regen tests)")
 
 
 

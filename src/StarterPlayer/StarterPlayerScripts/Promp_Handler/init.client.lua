@@ -2,6 +2,7 @@ local RS = game:GetService("ReplicatedStorage")
 local ProxService = game:GetService("ProximityPromptService")
 local TS = game:GetService("TweenService")
 local UIS = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
 
 local RSModules = RS.Modules
 local TextModule = require(RSModules.text)
@@ -50,6 +51,123 @@ local function getNpcAndAdornee(prompt: ProximityPrompt): (Instance?, Instance?)
 	end
 
 	return parent, parent
+end
+
+local function hideNpcUi(npc)
+	if not npc then
+		return
+	end
+	local ui = Cache[npc]
+	local highlight = npc:FindFirstChild("Highlight")
+
+	if highlight then
+		TS:Create(highlight, tweeninfo, { FillTransparency = 1, OutlineTransparency = 1 }):Play()
+	end
+
+	if ui and ui.Parent ~= cachefolder then
+		local sizeTween = TS:Create(ui, UI_TweenInfo, { Size = UDim2.new(0, 0, 1, 0) })
+		sizeTween:Play()
+		sizeTween.Completed:Connect(function()
+			ui.Parent = cachefolder
+			ui.Adornee = nil
+		end)
+	end
+end
+
+-- Convo reset-lock state. Server owns the decision (InDialogue attribute);
+-- this side only enforces it + guarantees release on every exit path.
+local dialogueActive = false
+
+-- Reset lock via the ResetButtonCallback core swap (there is no
+-- CoreGuiType.Reset — SetCoreGuiEnabled cannot touch the reset button).
+-- Default callback is captured once core scripts register (GetCore throws
+-- until then, hence the retry); lock swaps in the swallower, every exit path
+-- restores the captured default.
+local defaultResetCallback: BindableEvent? = nil
+local swallowResetCallback: BindableEvent = Instance.new("BindableEvent")
+swallowResetCallback.Event:Connect(function()
+	-- Locked: swallow the press. The open convo UI is the hint.
+end)
+
+local function setResetEnabled(on: boolean)
+	if on then
+		local target = defaultResetCallback
+		if target then
+			pcall(function()
+				StarterGui:SetCore("ResetButtonCallback", target)
+			end)
+		end
+		-- Default not captured yet means nothing was ever swapped: no-op.
+	else
+		if defaultResetCallback then
+			pcall(function()
+				StarterGui:SetCore("ResetButtonCallback", swallowResetCallback)
+			end)
+		end
+		-- Not captured yet: the capture thread below enforces the tracked
+		-- dialogueActive state once registration lands.
+	end
+end
+
+task.spawn(function()
+	while defaultResetCallback == nil do
+		local ok, bound = pcall(function()
+			return StarterGui:GetCore("ResetButtonCallback")
+		end)
+		if ok and bound and typeof(bound) == "Instance" and (bound :: Instance):IsA("BindableEvent") then
+			defaultResetCallback = bound :: BindableEvent
+			break
+		end
+		task.wait(0.5)
+	end
+	if dialogueActive then
+		pcall(function()
+			StarterGui:SetCore("ResetButtonCallback", swallowResetCallback)
+		end)
+	end
+end)
+
+local function releaseDialogueLock()
+	if not dialogueActive then
+		return
+	end
+	dialogueActive = false
+	setResetEnabled(true)
+	-- Tell the server to drop its flags too (walk-away path). Fire-and-forget.
+	pcall(function()
+		DialogueRemote:FireServer("EndDialogue")
+	end)
+	-- Subtitle sweep: the typewriter UI has no respawn handling of its own.
+	pcall(function()
+		TextModule.ClearSubtitles(plr)
+	end)
+end
+
+local function bindDialogueLock(char)
+	if not char then
+		return
+	end
+	-- Init from current value (covers late bind landing mid-conversation).
+	dialogueActive = char:GetAttribute("InDialogue") == true
+	setResetEnabled(not dialogueActive)
+	char:GetAttributeChangedSignal("InDialogue"):Connect(function()
+		-- Stale-char guard: only the current character drives the lock.
+		if char ~= plr.Character then
+			return
+		end
+		dialogueActive = char:GetAttribute("InDialogue") == true
+		setResetEnabled(not dialogueActive)
+	end)
+end
+
+local function clearConvoState()
+	TargetNpc = nil
+	Info = { Font = nil, Speaker = nil, Sound = nil, ViewportModel = nil , IsAPerson = nil}
+	if plr.Character then
+		plr.Character:SetAttribute("CanInteract", false)
+	end
+	releaseDialogueLock()
+	TS:Create(Group, UI_TweenInfo, { GroupTransparency = 1 }):Play()
 end
 
 ProxService.PromptShown:Connect(function(prompt, inputType)
@@ -148,28 +266,32 @@ ProxService.PromptHidden:Connect(function(prompt)
 		return
 	end
 
-	local ui = Cache[npc]
-	local highlight = npc:FindFirstChild("Highlight")
+	clearConvoState()
+	hideNpcUi(npc)
+end)
 
-	TargetNpc = nil
-	Info = { Font = nil, Speaker = nil, Sound = nil, ViewportModel = nil , IsAPerson = nil}
-	if plr.Character then
-		plr.Character:SetAttribute("CanInteract", false)
-	end
-
-	if highlight then
-		TS:Create(highlight, tweeninfo, { FillTransparency = 1, OutlineTransparency = 1 }):Play()
-	end
-
-	TS:Create(Group, UI_TweenInfo, { GroupTransparency = 1 }):Play()
-
-	if ui then
-		local sizeTween = TS:Create(ui, UI_TweenInfo, { Size = UDim2.new(0, 0, 1, 0) })
-		sizeTween:Play()
-		sizeTween.Completed:Connect(function()
-			ui.Parent = cachefolder
-			ui.Adornee = nil
-		end)
+-- Reset teardown: prompts may never hide across a reset (respawn in range),
+-- which used to leave the whole convo layer up like nothing happened. Full
+-- sweep here is idempotent with PromptHidden above.
+if plr.Character then
+	bindDialogueLock(plr.Character)
+end
+plr.CharacterAdded:Connect(function(newChar)
+	-- Failsafe first: a new life always gets its reset button back, no matter
+	-- how the last conversation ended (or failed to).
+	dialogueActive = false
+	setResetEnabled(true)
+	newChar:SetAttribute("CanInteract", false)
+	bindDialogueLock(newChar)
+	clearConvoState()
+	-- Unconditional: clearConvoState funnels through releaseDialogueLock,
+	-- which early-returns now that dialogueActive is already false above.
+	-- Subtitles must die regardless of lock state.
+	pcall(function()
+		TextModule.ClearSubtitles(plr)
+	end)
+	for npc in pairs(Cache) do
+		hideNpcUi(npc)
 	end
 end)
 

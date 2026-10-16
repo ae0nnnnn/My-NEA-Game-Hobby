@@ -13,6 +13,7 @@ local WeaponsAnimations = RS.Animations.Weapons
 local CombatEvent = Events.Combat
 local UI_Update = Events.UI_Update
 local VFX_Event = Events.VFX
+local MovementEvent = Events.Movement
 
 local SoundsModule = require(RS.Modules.Combat.SoundsModule)
 local ServerCombatModule = require(SSModules.CombatModule)
@@ -22,6 +23,7 @@ local StatFormulas = require(SSModules.Other.StatFormulas)
 local StunHandler = require(SSModules.Other.StunHandlerV2)
 local PassiveManger = require(SSModules.Combat.PassiveManger)
 local Threarts = require(SSModules.AI.ThreatTable)
+local CombatTagService = require(SSModules.Combat.CombatTagService)
 
 local function GetNPCFromCharacter(char)
 	local plr = game.Players:GetPlayerFromCharacter(char)
@@ -92,20 +94,26 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		local stunTime = WeaponStats.StunTime
 
 
-		-- Pack-only friendly fire: same ActiveGroup members never damage each other (other packs can)
-		do
-			local victimGroupNameForHit = Enpc and Enpc.GetGroupName and Enpc:GetGroupName() or nil
-			local attackerGroupNameForHit = attackerNpcObject and attackerNpcObject.GetGroupName and attackerNpcObject:GetGroupName() or nil
-			if victimGroupNameForHit and attackerGroupNameForHit and victimGroupNameForHit == attackerGroupNameForHit then
-				return "FriendlyFire"
-			end
-		end
+		-- Pack Tactics friendly-fire guard removed: same-group NPCs now
+		-- damage each other. Pack AI coordination (ThreatTable, Aggressor
+		-- election) below is untouched.
 
+		-- All defences respected except Hypr: M1s don't participate in the 6f
+		-- Hypr window (unreadable lottery on every trade) — fall through to
+		-- regular parry/AP. Skills (Revenge/Blink/SlashStorm) keep Hypr.
 		local stop, result =
-			HelpfulModule.CheckForStatus(eChar, char, Enpc, BaseDmg, Hit.CFrame, true, true, true, true)
-		if stop then
+			HelpfulModule.CheckForStatus(eChar, char, Enpc, BaseDmg, Hit.CFrame, { CheckHyprParry = false })
+		if stop and result ~= "HyprArmoured" and result ~= "SuperArmoured" then
+			-- Parried here: mint the parrier (victim-side tag + client pool).
+			if result == "Parried" or result == "Hypr-Parried" then
+				CombatTagService.TagCombat(eChar, char)
+				if Eplr then
+					MovementEvent:FireClient(Eplr, "ParryLanded")
+				end
+			end
 			return result
 		end
+		local armoured = stop
 
 		local PassiveCheckDmg, isCrit, damageAlreadydealt = PassiveManger.M1LandedPassive(attackerObj, defenderObj, Truedamage, STAT_POINTS)
 
@@ -113,6 +121,21 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 
 		if damageAlreadydealt == false then
 			HelpfulModule.DamageDealer(eChar, PassiveCheckDmg)
+		end
+
+		-- M1-hit resources (DMC plan §2, MF corrected 2026-10-07): +10% stam /
+		-- +9% mana / −5% MF (aggression vents fatigue). All percent-of-max so
+		-- END/SPT builds aren't punished. Normal_Hitbox only (Revenge/Blink
+		-- are separate functions); NPC attackers have no pools; normal MF
+		-- timer bump so the touch never triggers the overflow punish.
+		if attackerNpcObject == nil and damageAlreadydealt == false then
+			local maxStam = char:GetAttribute("MaxStamina") or 100
+			local maxMana = char:GetAttribute("MaxMana") or 100
+			local maxMF = char:GetAttribute("MaxMF") or 100
+			char:SetAttribute("Stamina", math.min(maxStam, (char:GetAttribute("Stamina") or 0) + math.ceil(maxStam * 0.10)))
+			char:SetAttribute("Mana", math.min(maxMana, (char:GetAttribute("Mana") or 0) + math.ceil(maxMana * 0.09)))
+			char:SetAttribute("MF", math.max(0, (char:GetAttribute("MF") or 0) - math.ceil(maxMF * 0.05)))
+			HelpfulModule.BumpMFTimer(char)
 		end
 
 		if attackerNpcObject and attackerNpcObject.AIObject and attackerNpcObject.AIObject.Threats then
@@ -132,7 +155,13 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 				end
 			end
 		end
-		eChar:SetAttribute("InCombat", true)
+		CombatTagService.TagCombat(eChar, char)
+		-- Attacker mints momentum for landing the hit (victim-only
+		-- before: winning neutral never lit FightingMomentum).
+		CombatTagService.TagCombat(char, eChar)
+		if attackerPlr then
+			MovementEvent:FireClient(attackerPlr, "HitLanded")
+		end
 		local KarmaDamage = 0
 		if Eplr then
 			UI_Update:FireClient(Eplr, KarmaDamage, eHum.Health, eHum.MaxHealth, PassiveCheckDmg)
@@ -140,7 +169,10 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 
 		
 
-		ServerCombatModule.stopAnims(eHum)
+		-- Armoured defenders keep their action: no anim wipe, no hit-react.
+		if not armoured then
+			ServerCombatModule.stopAnims(eHum)
+		end
 		if attackerDodges and attackerDodges > 1 then
 			print("Dodged hitbox VFX")
 		else
@@ -175,7 +207,7 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 			local hitAnim = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnim):Play()
 			VFX_Event:FireAllClients("AfterImage", eChar, hitAnim, nil)
-		else
+		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
 
@@ -188,9 +220,12 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 			Knockback = Knockback * 9
 		end
 
-		module.BodyVelocity(eHRP, char.HumanoidRootPart, Knockback, 0.3)
+		-- Displacement is part of the interrupt package: armoured defenders hold ground.
+		if not armoured then
+			module.BodyVelocity(eHRP, char.HumanoidRootPart, Knockback, 0.3)
 
-		StunHandler.Stun(eHum, stunTime,0,0)
+			StunHandler.Stun(eHum, stunTime,0,0, nil, nil, "Reg")
+		end
 		return result
 	end
 
@@ -210,12 +245,30 @@ function module.Revenge_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		local BaseDmg = 20
 
 		local stop, result =
-			HelpfulModule.CheckForStatus(eChar, char, Enpc, BaseDmg, Hit.CFrame, true, true, true, true)
-		if stop and result ~= "HitLanded" then
+			HelpfulModule.CheckForStatus(eChar, char, Enpc, BaseDmg, Hit.CFrame, nil)
+		if stop and result ~= "HitLanded" and result ~= "HyprArmoured" and result ~= "SuperArmoured" then
+			-- Parried here: mint the parrier (victim-side tag + client pool).
+			if result == "Parried" or result == "Hypr-Parried" then
+				CombatTagService.TagCombat(eChar, char)
+				if Eplr then
+					MovementEvent:FireClient(Eplr, "ParryLanded")
+				end
+			end
 			return result
 		end
+		local armoured = result == "HyprArmoured" or result == "SuperArmoured"
 
 		HelpfulModule.DamageDealer(eChar, BaseDmg)
+
+		-- Same mint as Normal_Hitbox: victim + attacker both tag.
+		CombatTagService.TagCombat(eChar, char)
+		CombatTagService.TagCombat(char, eChar)
+		do
+			local attackerPlr = game.Players:GetPlayerFromCharacter(char)
+			if attackerPlr then
+				MovementEvent:FireClient(attackerPlr, "HitLanded")
+			end
+		end
 
 		local revengeDefenderObj = Eplr and plrModule.GetPLRFromPlayer(Eplr)
 		local revengeDefenderDodges = 0
@@ -229,7 +282,7 @@ function module.Revenge_Hitbox(char, weapon, eHum, npc, Hit, ...)
 			local hitAnimDodge = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnimDodge):Play()
 			VFX_Event:FireAllClients("AfterImage", eChar, hitAnimDodge, nil)
-		else
+		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
 
@@ -237,8 +290,10 @@ function module.Revenge_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		VFX_Event:FireAllClients("CombatEffects", RS.Effects.Combat.Blood, Hit.CFrame, 3)
 		VFX_Event:FireAllClients("Highlight", eChar, 0.5, Color3.fromRGB(255, 255, 255), Color3.fromRGB(246, 211, 211))
 
-		module.BodyVelocity(eChar.HumanoidRootPart, char.HumanoidRootPart, 12, 0.2)
-		StunHandler.Stun(eChar.Humanoid, 0.35, 0, 0)
+		if not armoured then
+			module.BodyVelocity(eChar.HumanoidRootPart, char.HumanoidRootPart, 12, 0.2)
+			StunHandler.Stun(eChar.Humanoid, 0.35, 0, 0, nil, nil, "Revenge")
+		end
 		return result
 	end
 
@@ -258,11 +313,19 @@ function module.Blink_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		local BaseDmg = 20 -- would replace with actual WPN scaling when we have it
 
 		local stop, result =
-			HelpfulModule.CheckForStatus(eChar, char, Enpc, BaseDmg, Hit.CFrame, true, true, true, true)
+			HelpfulModule.CheckForStatus(eChar, char, Enpc, BaseDmg, Hit.CFrame, nil)
 		print(result, "helpful result")
-		if stop and result ~= "HitLanded" then
+		if stop and result ~= "HitLanded" and result ~= "HyprArmoured" and result ~= "SuperArmoured" then
+			-- Parried here: mint the parrier (victim-side tag + client pool).
+			if result == "Parried" or result == "Hypr-Parried" then
+				CombatTagService.TagCombat(eChar, char)
+				if Eplr then
+					MovementEvent:FireClient(Eplr, "ParryLanded")
+				end
+			end
 			return result
 		end
+		local armoured = result == "HyprArmoured" or result == "SuperArmoured"
 
 		-- local PassiveCheckDmg, isCrit, damageAlreadydealt =	PassiveManger.BlinkHitPassive(char,eChar,BaseDmg)  doesnt exist yet but will be added in the future
 
@@ -281,13 +344,23 @@ function module.Blink_Hitbox(char, weapon, eHum, npc, Hit, ...)
 			local hitAnim = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnim):Play()
 			VFX_Event:FireAllClients("AfterImage", eChar, hitAnim, nil)
-		else
+		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
 
 		SoundsModule.PlaySound(WeaponSounds[weapon].Combat.Hit, eChar.Torso)
 		VFX_Event:FireAllClients("Highlight", eChar, 0.5, Color3.fromRGB(255, 255, 255), Color3.fromRGB(37, 33, 33))
 		eHum:TakeDamage(20)
+
+		-- Same mint as Normal_Hitbox: victim + attacker both tag.
+		CombatTagService.TagCombat(eChar, char)
+		CombatTagService.TagCombat(char, eChar)
+		do
+			local attackerPlr = game.Players:GetPlayerFromCharacter(char)
+			if attackerPlr then
+				MovementEvent:FireClient(attackerPlr, "HitLanded")
+			end
+		end
 	end
 
 	return "Missed"

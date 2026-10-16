@@ -65,10 +65,57 @@ oh well i firgure out this later lets just the basics first
 ]]
 --
 
+function module.EndDialogue(plr: Player)
+	if not plr then
+		return
+	end
+	local char = plr.Character
+	if not char then
+		return
+	end
+	local wasInDialogue = char:GetAttribute("InDialogue") == true
+	char:SetAttribute("InDialogue", false)
+	-- Only release Iframes the convo granted: StartDialogue sets both
+	-- together, so a set InDialogue means these Iframes are ours. Anything
+	-- else (dodge/parry windows) belongs to another system — don't touch.
+	if wasInDialogue then
+		char:SetAttribute("Iframes", false)
+	end
+end
+
 function module.StartDialogue(NPC: Model, plr: Player)
 	if not NPC or not plr then
 		return
 	end
+	local char = plr.Character
+	if not char then
+		return
+	end
+
+	-- Trust boundary: the client names any instance. Require a live Model
+	-- within talk range before handing out dialogue state.
+	if typeof(NPC) ~= "Instance" or not NPC:IsA("Model") or not NPC.Parent then
+		return
+	end
+	local charHRP = char:FindFirstChild("HumanoidRootPart")
+	if not charHRP or (charHRP.Position - NPC:GetPivot().Position).Magnitude > 20 then
+		return
+	end
+
+	-- Convo reset-lock (server owns it): Iframes for the talk, InDialogue so
+	-- the client can grey out the reset button. Convo end is Studio-side and
+	-- may never report back, so the version-guarded backstop below guarantees
+	-- the lock can never be held forever.
+	char:SetAttribute("InDialogue", true)
+	char:SetAttribute("Iframes", true)
+	local ver = (char:GetAttribute("DialogueVer") or 0) + 1
+	char:SetAttribute("DialogueVer", ver)
+	task.delay(120, function()
+		if char.Parent and char:GetAttribute("DialogueVer") == ver and char:GetAttribute("InDialogue") then
+			char:SetAttribute("InDialogue", false)
+			char:SetAttribute("Iframes", false)
+		end
+	end)
 
 	local info = nil
 	local ImportantFlag = NPC:FindFirstChild("ImportantFlag")
@@ -79,6 +126,9 @@ function module.StartDialogue(NPC: Model, plr: Player)
 
 	if not info then
 		print("Info missing for", NPC.Name)
+		char:SetAttribute("InDialogue", false)
+		char:SetAttribute("Iframes", false)
+		return
 	end
 
 

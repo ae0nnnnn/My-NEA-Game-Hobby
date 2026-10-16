@@ -81,7 +81,7 @@ local function CalculateDodgeSpeed(MovementObj: ClientTypes.MovementObj, isAir: 
     end
    
     if isAir then
-        baseSpeed = baseSpeed * MovementData.Data.AirDodgeMultiplier -- you go little slower in the air 
+        baseSpeed = baseSpeed * MovementData.Data.AirDodgeMultiplier -- air dodges run slightly faster than ground
     end
 
     return math.min(baseSpeed, maxspeed)
@@ -169,6 +169,27 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
     local dashdir = Get3DMovement(MovementObj)
     local isAir = MovementObj.States.IsInAir
 
+    -- Air 3D direction (full camera vectors, NEVER flattened): W follows the
+    -- exact cam direction including pitch, so floor-cam W drills down and
+    -- S climbs. The flattened dashdir above destroys Y (straight-down cams
+    -- launder to ~zero), so it can't gate or aim air dodges. Ground keeps
+    -- the flattened path untouched. Computed before the zero-gate so
+    -- vertical dodges survive it. Server has no camera (NPCs) → falls back
+    -- to dashdir, i.e. NPC air dodges stay horizontal.
+    local airDir = Vector3.zero
+    if isAir then
+        local cam3D = GetCamera()
+        if cam3D and cam3D.CFrame then
+            local key3D = char:GetAttribute("CurrentMoveKey") or "None"
+            local cf = cam3D.CFrame
+            if key3D == "W" then airDir = cf.LookVector
+            elseif key3D == "S" then airDir = -cf.LookVector
+            elseif key3D == "A" then airDir = -cf.RightVector
+            elseif key3D == "D" then airDir = cf.RightVector end
+        end
+        if airDir.Magnitude == 0 then airDir = dashdir end
+    end
+
 
     ---  Introduce Moementum from previous actions in direction of dodge 
 
@@ -181,7 +202,7 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         retained = dashflat * (math.max(0,incomingFlat:Dot(dashflat)) * MovementData.Data.DodgeMomentumRetention)
     end
 
-    if dashdir == Vector3.zero and isAir then
+    if dashdir == Vector3.zero and airDir == Vector3.zero and isAir then
         return
     end
 
@@ -190,6 +211,15 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
     local DodgeAnim = nil :: Animation?
 
     FlowManager.OnDodgeStart(MovementObj)
+    -- A previous air glide must not fight the new mover.
+    do
+        local dodgeInfo = MovementObj.InfoTable.Dodge
+        local oldGlide = dodgeInfo and dodgeInfo._GlideConn :: RBXScriptConnection?
+        if oldGlide then
+            pcall(function() (oldGlide :: RBXScriptConnection):Disconnect() end)
+            dodgeInfo._GlideConn = nil
+        end
+    end
     MovementObj.IsActing.Dodging = true
     SetIntent(char, "Dodge")
 
@@ -259,40 +289,39 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         lv.Attachment0 = att
         lv.MaxForce = math.huge
 
-        -- Floaty curve setup (heartbeat-driven, not rectangle) - respects current movement speed so sprint dodge doesn't tweak
+        -- Flat hold setup (curve archived) - respects current movement speed so sprint dodge doesn't tweak
         local walkSpeed = SpeedMods.GetMovementSpeed(char, "WalkSpeed", "Walk")
         local curFlow = MovementObj.Flow and MovementObj.Flow.CurrentSpeed or walkSpeed
         local speedFactor = math.clamp(curFlow / math.max(1, walkSpeed), 0.85, 1.6) -- sprinting ~2x walk, but dodge only 1.6x faster
         local minCarry = walkSpeed * MovementData.Data.DodgeMinCarry
         local accel = MovementData.Data.DodgeAccelTime
-        local decay = MovementData.Data.DodgeDecayTime
-        local cruiseEnd = 0.15
-        local totalDur = accel + 0.07 + decay -- 0.26 with new defaults (0.04+0.07+0.15)
+        -- Air dodges run a longer decay tail. Accel/cruise untouched.
+        local decay = if isAir
+            then MovementData.Data.AirDodgeDuration - accel - 0.07
+            else MovementData.Data.DodgeDecayTime
+        local cruiseEnd = MovementData.Data.DodgeCruiseEnd
+        -- Curve-completion: the decay phase needs cruiseEnd + decay to finish
+        -- (ground 0.44, air 0.49). The old accel + 0.07 + decay cut the writer
+        -- ~0.04s early, freezing the LV on a stale hover velocity (the air stall).
+        local totalDur = cruiseEnd + decay
         local retainedMag = retained.Magnitude
         local maxDodge = SpeedMods.GetMaxDodgeSpeed(char)
         local basePeak = DodgeSpeed * MovementData.Data.DodgePeakScale * speedFactor
         -- peak includes retained so total distance matches old budget
         local peak = math.min(maxDodge, basePeak + retainedMag)
         peak = math.max(peak, minCarry)
-        local startPeakFraction = 0.75 -- even snappier: at 0.00 ~63 vs 84 peak, close to old instant 75
 
         -- Air specific: gravity and launch dir (pitch up-only)
         local gravityCounter = Vector3.zero
         local launchDir: Vector3 = if dashdir.Magnitude > 0 then dashdir.Unit else Vector3.zero
         local flatDashDir: Vector3 = Vector3.zero
         if isAir then
-            gravityCounter = Vector3.new(0, workspace.Gravity * (MovementData.Data.DodgeDuration * 0.75), 0)
-            flatDashDir = if dashdir.Magnitude > 0 then Vector3.new(dashdir.X, 0, dashdir.Z).Unit else Vector3.new(0, 0, 0)
-            local cam = GetCamera()
-            local pitch = 0
-            if cam and cam.CFrame then
-                -- Full pitch (up AND down): nose-down Q is a regular directional
-                -- dash now that dive lives on E. Dive trigger never lived here.
-                local lookY = math.clamp(cam.CFrame.LookVector.Y, -1, 1)
-                pitch = math.rad(MovementData.Data.AirDodgeCamPitchAngle) * lookY
-            end
-            local flat = if flatDashDir.Magnitude > 0 then flatDashDir else Vector3.new(0, 0, 1)
-            launchDir = (flat + Vector3.new(0, math.tan(pitch), 0)).Unit
+            -- Full-3D launch (see airDir): no flattening, no pitch mapping,
+            -- no gravity pop. flatDashDir kept horizontal for anything
+            -- downstream that assumes it.
+            launchDir = airDir.Unit
+            flatDashDir = Vector3.new(launchDir.X, 0, launchDir.Z)
+            if flatDashDir.Magnitude > 0 then flatDashDir = flatDashDir.Unit end
         else
             launchDir = if dashdir.Magnitude > 0 then dashdir.Unit else Vector3.zero
         end
@@ -315,15 +344,12 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
             algin.Parent = HRP
         end
 
-        -- Immediate initial velocity so first frame already moves (vault table: 0.00 ~30)
-        do
-            local initRatio = startPeakFraction
-            local initGrav = gravityCounter * initRatio
-            lv.VectorVelocity = launchDir * (peak * initRatio) + initGrav
-        end
+        -- Flat hold (curve archived 2026-10-15, see DodgeCurve_ARCHIVE.lua):
+        -- full peak for the whole window. Handoff + glide keeper do the easing.
+        lv.VectorVelocity = launchDir * peak + gravityCounter
 
-        -- Heartbeat curve: accel (quad) -> cruise -> decay (cubic) -> handoff
-        -- Start at ~0.4*peak (vault table: 0.00 ~30) so first frame already moves, not from 0
+        -- Flat hold (curve archived 2026-10-15): velocity is set once above;
+        -- this tick only keeps the anti-fling wall probe alive to totalDur.
         local startT = os.clock()
         local conn: RBXScriptConnection? = nil
         conn = RunService.Heartbeat:Connect(function(dt)
@@ -336,41 +362,26 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
                 if conn then conn:Disconnect() end
                 return
             end
-            local cur: number
-            if t < accel then
-                cur = lerp(peak * startPeakFraction, peak, easeOutQuad(t / accel))
-            elseif t < cruiseEnd then
-                local u = (t - accel) / (cruiseEnd - accel)
-                cur = lerp(peak * 0.95, peak, u)
-            else
-                local u = (t - cruiseEnd) / decay
-                u = math.clamp(u, 0, 1)
-                cur = lerp(peak, minCarry, easeOutCubic(u))
-            end
             -- Anti-fling: head-on wall contact kills the mover, anim/align
             -- finish via the scheduled Stop() (Dodging flag untouched).
-            if HitWallHeadOn(char, HRP.Position, launchDir, cur, dt) then
+            if HitWallHeadOn(char, HRP.Position, launchDir, peak, dt) then
                 if conn then conn:Disconnect() end
                 MovementObj.InfoTable.Dodge._CurveConn = nil
                 lv:Destroy()
                 return
             end
-            local ratio = peak > 0 and cur / peak or 0
-            local gravScaled = gravityCounter * ratio
-            -- dashDir already includes direction, cur is total speed along it (peak includes retained)
-            local vel = launchDir * cur + gravScaled
-            -- Clamp to MaxForce semantics already via peak cap
-            lv.VectorVelocity = vel
         end)
         -- Store for Stop() to disconnect
         ;MovementObj.InfoTable.Dodge._CurveConn = conn
 
-        -- Stamina can regen after budget window (0.25) even though tail continues to 0.35
-        task.delay(MovementData.Data.DodgeDuration, function()
+        -- Stamina can regen after the budget window even though the mover
+        -- keeps holding to Stop().
+        local budgetWindow = if isAir then MovementData.Data.AirDodgeDuration else MovementData.Data.DodgeDuration
+        task.delay(budgetWindow, function()
             if MovementObj.IsActing.Dodging then
                 MovementObj.IsActing.Dodging = false
                 SetIntent(char, "None")
-                -- Keep _CurveConn and lv alive for tail decay to 0.35
+                -- Keep _CurveConn and lv alive for the flat hold to Stop().
             end
         end)
     end
@@ -381,7 +392,8 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
     end
 
     local function Stop()
-        -- Don't early-return on Dodging flag alone — tail may have already cleared it at 0.25 but lv still needs cleanup at 0.35
+        -- Don't early-return on Dodging flag alone — the budget window may have
+        -- cleared it while the mover/tail still needs cleanup.
         if not MovementObj.IsActing.Dodging and not lv and not algin then return end
 
         local conn = MovementObj.InfoTable.Dodge._CurveConn :: RBXScriptConnection?
@@ -389,10 +401,27 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
             pcall(function() conn:Disconnect() end)
             ;MovementObj.InfoTable.Dodge._CurveConn = nil
         end
+        -- A stale glide keeper must never survive a fresh stop.
+        do
+            local glide = MovementObj.InfoTable.Dodge._GlideConn :: RBXScriptConnection?
+            if glide then
+                pcall(function() (glide :: RBXScriptConnection):Disconnect() end)
+                MovementObj.InfoTable.Dodge._GlideConn = nil
+            end
+        end
 
         if DodgeAnim then DodgeAnim:Stop(); DodgeAnim:Destroy() end
         if algin and not isServer and hum and hum.Parent then pcall(function() hum.AutoRotate = true end) end
-        if lv then lv:Destroy() end
+        if lv then
+            -- Handoff: seed physics with the last mover velocity so the curve
+            -- continues ballistically instead of dropping to crawl.
+            if not isServer and HRP and HRP.Parent then
+                pcall(function()
+                    HRP.AssemblyLinearVelocity = (lv :: LinearVelocity).VectorVelocity
+                end)
+            end
+            lv:Destroy()
+        end
         if algin then algin:Destroy() end
 
         MovementObj.IsActing.Dodging = false
@@ -417,11 +446,56 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
             MovementObj:BarTweenStop(infoTable)
         end
         DodgeCoolDowns[MovementObj] = os.clock()
+
+        -- Air glide keeper: hold the handoff drift briefly (horizontal only,
+        -- Y stays fully physical). Dies on landing, expiry, or teardown.
+        -- Ground needs none of this: the floor takes over at handoff.
+        if not isServer and isAir and HRP and HRP.Parent and hum and hum.Parent then
+            local handoff = HRP.AssemblyLinearVelocity
+            local flatHandoff = Vector3.new(handoff.X, 0, handoff.Z)
+            if flatHandoff.Magnitude > 1 then
+                local glideDur = MovementData.Data.DodgeGlideDuration
+                local glideStart = os.clock()
+                local glideConn: RBXScriptConnection? = nil
+                glideConn = RunService.Heartbeat:Connect(function()
+                    local hrpNow = char:FindFirstChild("HumanoidRootPart")
+                    local humNow = char:FindFirstChildOfClass("Humanoid")
+                    if not hrpNow or not humNow or not char.Parent then
+                        if glideConn then glideConn:Disconnect() end
+                        MovementObj.InfoTable.Dodge._GlideConn = nil
+                        return
+                    end
+                    if humNow.FloorMaterial ~= Enum.Material.Air then
+                        if glideConn then glideConn:Disconnect() end
+                        MovementObj.InfoTable.Dodge._GlideConn = nil
+                        return
+                    end
+                    local u = math.clamp((os.clock() - glideStart) / glideDur, 0, 1)
+                    if u >= 1 then
+                        if glideConn then glideConn:Disconnect() end
+                        MovementObj.InfoTable.Dodge._GlideConn = nil
+                        return
+                    end
+                    local keep = lerp(1, 0.25, easeOutCubic(u))
+                    local liveVel = hrpNow.AssemblyLinearVelocity
+                    hrpNow.AssemblyLinearVelocity =
+                        Vector3.new(flatHandoff.X * keep, liveVel.Y, flatHandoff.Z * keep)
+                end)
+                MovementObj.InfoTable.Dodge._GlideConn = glideConn
+            end
+        end
     end
 
     MovementObj.InfoTable.Dodge.Stop = Stop
 
-    local stopDur = MovementObj.InfoTable.Dodge.Type == "SpotDodge" and MovementData.Data.DodgeDuration or (MovementData.Data.DodgeAccelTime + 0.07 + MovementData.Data.DodgeDecayTime)
+    local dodgeType = MovementObj.InfoTable.Dodge.Type
+    -- Mirrors totalDur above (curve-completion): spot 0.25, ground 0.44, air 0.49.
+    local stopDur = if dodgeType == "SpotDodge"
+        then MovementData.Data.DodgeDuration
+        elseif dodgeType == "AirDodge"
+        then MovementData.Data.DodgeCruiseEnd
+            + (MovementData.Data.AirDodgeDuration - MovementData.Data.DodgeAccelTime - 0.07)
+        else (MovementData.Data.DodgeCruiseEnd + MovementData.Data.DodgeDecayTime)
     task.delay(stopDur, function()
         Stop()
     end)
@@ -504,6 +578,15 @@ function Dodge.Dive(MovementObj: ClientTypes.MovementObj)
     cur = math.max(cur, walkSpeed * MovementData.Data.DodgeMinCarry)
 
     FlowManager.OnDive(MovementObj)
+    -- A previous air glide must not fight the dive mover.
+    do
+        local dodgeInfo = MovementObj.InfoTable.Dodge
+        local oldGlide = dodgeInfo and dodgeInfo._GlideConn :: RBXScriptConnection?
+        if oldGlide then
+            pcall(function() (oldGlide :: RBXScriptConnection):Disconnect() end)
+            dodgeInfo._GlideConn = nil
+        end
+    end
     MovementObj.IsActing.Dodging = true
     SetIntent(char, "Dodge")
     MovementObj.InfoTable.Dodge.Type = "Dive"
@@ -648,7 +731,51 @@ function Dodge.Dive(MovementObj: ClientTypes.MovementObj)
             MovementObj.InfoTable.Dodge._CurveConn = nil
             return
         end
-        ;(lv :: LinearVelocity).VectorVelocity = dir * cur
+        local diveMover = lv :: LinearVelocity
+        diveMover.VectorVelocity = dir * cur
+        -- Landing brake: at dive speeds Landed fires AFTER penetration and
+        -- the solver ejects (the fling) — post-touchdown zeroing can't undo
+        -- it. When the floor is close, clamp descent to a solver-safe sink
+        -- rate; stance still ends at Landed via the normal hook.
+        do
+            local velocityNow: Vector3 = diveMover.VectorVelocity
+            local downSpeed = math.max(0, -velocityNow.Y)
+            if downSpeed > 0 then
+                local brakeParams = RaycastParams.new()
+                brakeParams.FilterDescendantsInstances = { char }
+                brakeParams.FilterType = Enum.RaycastFilterType.Exclude
+                -- Posture + velocity landing system: the align holds headfirst
+                -- pitch all the way into contact, so the head strikes first
+                -- and the humanoid trips (physics ragdoll, nowhere to go).
+                -- Single 12-stud scan, two zones: level out early (feet-down
+                -- landing posture), clamp descent late (solver-safe sink).
+                -- Stance still ends at Landed via the normal hook.
+                local brakeLength = 12
+                local floorHit = workspace:Raycast(
+                    HRP.Position,
+                    Vector3.new(0, -1, 0) * brakeLength,
+                    brakeParams
+                )
+                if floorHit then
+                    -- Feet-down: upright facing on the committed flat line,
+                    -- headfirst pitch dropped so the head can't strike first.
+                    if align and (align :: AlignOrientation).Parent then
+                        pcall(function()
+                            local levelAlign = align :: AlignOrientation
+                            -- Stiffened: ~0.08s to level at full-send depths.
+                            levelAlign.Responsiveness = 60
+                            levelAlign.CFrame =
+                                CFrame.lookAlong(Vector3.zero, flatDir)
+                        end)
+                    end
+                    if floorHit.Distance < 4 then
+                        diveMover.VectorVelocity =
+                            Vector3.new(velocityNow.X, math.max(velocityNow.Y, -12), velocityNow.Z)
+                    end
+                    return
+                end
+            end
+        end
         if align and (align :: AlignOrientation).Parent then
             pcall(function()
                 (align :: AlignOrientation).CFrame = CFrame.lookAlong(Vector3.zero, dir) * CFrame.Angles(posePitch, 0, 0)

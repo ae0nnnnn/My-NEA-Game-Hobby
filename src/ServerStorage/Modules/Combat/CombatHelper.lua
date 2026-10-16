@@ -21,6 +21,9 @@ local WeaponsStatsModule = require(SSModules.Dictionaries.WeaponStats)
 local HelpfullModule = require(SSModules.Other.Helpful)
 local Combat_Data = require(ServerStorage.Modules.Combat.Data.CombatData)
 local IntentService = require(SSModules.Combat.IntentService)
+local CooldownManager = require(SSModules.Combat.CooldownManager)
+local Cast = require(RS.Modules.Cast)
+local EffectsModule = require(RS.Modules.Combat.EffectsModule)
 
 local VFX_Event: RemoteEvent = Events.VFX
 
@@ -29,9 +32,13 @@ local Connections = {}
 local MaxCombo = 4
 
 local FeintFlags = {}
-local BlinkCooldowns = {}
 local HitBoxes = {}
 local SwingHitLog = {} -- per-swing dedupe: {[Identifier] = {[Humanoid]=true}} — works around MuchachoHitbox multi-part same-frame bug without touching vendored
+-- M1 input buffer: single slot per fighter, {[Identifier] = tick stamp}.
+-- Mash and hold both funnel here; spam only overwrites. Drained in
+-- cleanupSwing if fresher than the window.
+local SwingQueue = {}
+local SWING_BUFFER_WINDOW = 0.2
 
 function module.Attack(char, npc)
 	if not char or not char:FindFirstChild("Humanoid") then
@@ -56,11 +63,44 @@ function module.Attack(char, npc)
 	end
 
 	if HelpfullModule.CheckForAttributes(char, true, true, true, true, true, true, true, nil, true) then
+		-- M1 buffer: busy-refusals (mid-swing) queue one swing for the drain
+		-- in cleanupSwing. Hard states (stun/ragdoll/death) drop — no
+		-- buffering through punish. Feints keep the queue (cancel pressure).
+		local busy = char:GetAttribute("Attacking") == true or char:GetAttribute("Swing") == true
+		local out = char:GetAttribute("Stunned") == true or char:GetAttribute("IsRagdoll") == true
+		if busy and not out and hum.Health > 0 and Identifier then
+			SwingQueue[Identifier] = tick()
+		end
 		return
 	end
 	if HelpfullModule.ManageStamina(char, "Swing") then
 		return
 	end
+
+	-- Punish-cancel: an accepted swing kills leftover parry flavor. The
+	-- ParryLanded track dies in stopAnims below; slow/flags die here via the
+	-- explicit clearer (no Ended reliance). Guards ran first so a refused
+	-- swing never eats its own parry window.
+	do
+		local ok, parryMod = pcall(require, SSModules.Parrying)
+		if ok and parryMod and parryMod.ClearParryState then
+			pcall(function()
+				parryMod.ClearParryState(char, npc)
+			end)
+		end
+	end
+
+	-- Punish-mark consume (pass §3): banked Spot/Manual copied to the swing
+	-- for talent procs; whiff wastes it. Mark cleared + ver bumped so stale
+	-- 1.0s timeouts can't clear a newer window.
+	local dodgeMark = char:GetAttribute("PostDodgeMark")
+	if dodgeMark == "Spot" or dodgeMark == "Manual" then
+		char:SetAttribute("PostDodgeSwing", dodgeMark)
+	else
+		char:SetAttribute("PostDodgeSwing", nil)
+	end
+	char:SetAttribute("PostDodgeMark", nil)
+	char:SetAttribute("PostDodgeVer", (char:GetAttribute("PostDodgeVer") or 0) + 1)
 
 	IntentService.SetIntent(char, npc, "Swing")
 
@@ -81,7 +121,7 @@ function module.Attack(char, npc)
 	local HitAnim = WeaponsAnimations[currentWeapon].Hit["Hit" .. char:GetAttribute("Combo")]
 	local SwingEffect = WeaponEffects[currentWeapon].Swing["Swing" .. char:GetAttribute("Combo")]
 	local SwingAnim = ServerCombatModule.getSwingAnims(char, currentWeapon)
-	local playSwingAnimation = hum.Animator:LoadAnimation(SwingAnim)
+	local playSwingAnimation = hum.Animator:LoadAnimation(SwingAnim) :: AnimationTrack
 	local swingReset = WeaponStats.SwingReset
 	local swingFade = WeaponStats.SwingFade
 	local SpeedMods = require(RS.Modules.Movement.Ultils.Speed)
@@ -89,6 +129,33 @@ function module.Attack(char, npc)
 	if attackSpeed < 0.08 then attackSpeed = 0.08 end
 	if swingReset / attackSpeed < 0.08 then
 		warn(string.format("[CombatHelper] SwingReset too low: %s %.3f / speed %.3f", currentWeapon, swingReset, attackSpeed))
+	end
+
+	-- StatesViewer stamps (display-only, tick() base). HitEnd is extracted
+	-- from the loaded track (per-weapon, ÷ live attackSpeed); falls back to
+	-- track Length, then skips (viewer shows bool-only) with a warn.
+	do
+		local hitEndTime: number? = nil
+		pcall(function()
+			for _, m in playSwingAnimation:GetMarkers() do
+				if m.Name == "HitEnd" then
+					hitEndTime = m.Time
+					break
+				end
+			end
+		end)
+		local base = hitEndTime or playSwingAnimation.Length
+		if base and base > 0 then
+			local swingDur = base / math.max(attackSpeed, 0.01)
+			char:SetAttribute("SwingExpire", tick() + swingDur)
+			local recovery = swingReset / attackSpeed
+			if char:GetAttribute("Combo") == MaxCombo then
+				recovery += 0.7
+			end
+			char:SetAttribute("AttackExpire", tick() + swingDur + recovery)
+		else
+			warn(string.format("[StatesViewer] no HitEnd/Length for %s combo %s", tostring(currentWeapon), tostring(char:GetAttribute("Combo"))))
+		end
 	end
 
 	-- Disconnect any lingering connections from a previous swing
@@ -104,7 +171,7 @@ function module.Attack(char, npc)
 
 	-- Capture connections in locals so each handler always disconnects itself,
 	-- not whatever the shared table holds at the time of firing (stale closure fix)
-	local hitStartConn, hitEndConn
+	local hitStartConn, hitEndConn,windupConn
 
 	local function cleanupSwing()
 		if hitStartConn then
@@ -117,6 +184,12 @@ function module.Attack(char, npc)
 			hitEndConn = nil
 			Connections[Identifier].HitEnd = nil
 		end
+
+		if windupConn then
+			windupConn:Disconnect()
+			windupConn = nil
+			Connections[Identifier].Windup = nil
+		end
 		HelpfullModule.RemoveGlobalMult(char, "swing")
 		HelpfullModule.ResetMobility(char)
 		if HitBoxes[Identifier] then
@@ -128,8 +201,17 @@ function module.Attack(char, npc)
 		SwingHitLog[Identifier] = nil
 		char:SetAttribute("Attacking", false)
 		char:SetAttribute("Swing", false)
+		char:SetAttribute("PostDodgeSwing", nil)
 		FeintFlags[Identifier] = false
 		IntentService.SetIntent(char, npc, "None")
+		-- M1 buffer drain: a click/hold that landed mid-swing chains now if
+		-- fresh. One-shot (slot cleared first); re-entry runs full gates, so
+		-- broke/stunned/dead fighters fail here without requeueing.
+		local stamp = SwingQueue[Identifier]
+		SwingQueue[Identifier] = nil
+		if stamp and tick() - stamp < SWING_BUFFER_WINDOW and char.Parent and hum.Health > 0 then
+			module.Attack(char, npc)
+		end
 	end
 
 	hitStartConn = playSwingAnimation:GetMarkerReachedSignal("HitStart"):Connect(function()
@@ -174,11 +256,19 @@ function module.Attack(char, npc)
 			local Result = HitServiceModule.Normal_Hitbox(char, currentWeapon, humanoid, npc, hit, HitAnim)
 			print(Result)
 		end)
+		VFX_Event:FireAllClients("SwingEffect", SwingEffect, char)
 
 		hitStartConn:Disconnect()
 		hitStartConn = nil
 		Connections[Identifier].HitStart = nil
 		FeintFlags[Identifier] = true
+	end)
+
+	windupConn = playSwingAnimation:GetMarkerReachedSignal("Windup"):Connect(function(weaponTarget: string?)
+		if not weaponTarget or weaponTarget == "" or weaponTarget == "Windup" then
+			weaponTarget = currentWeapon
+		end
+		VFX_Event:FireAllClients("Windup", char, weaponTarget)
 	end)
 
 	hitEndConn = playSwingAnimation:GetMarkerReachedSignal("HitEnd"):Connect(function()
@@ -210,6 +300,7 @@ function module.Attack(char, npc)
 
 	Connections[Identifier].HitStart = hitStartConn
 	Connections[Identifier].HitEnd = hitEndConn
+	Connections[Identifier].Windup = windupConn
 
 	playSwingAnimation.Stopped:Connect(function()
 		cleanupSwing()
@@ -219,7 +310,6 @@ function module.Attack(char, npc)
 		playSwingAnimation:AdjustSpeed(attackSpeed)
 	end
 	playSwingAnimation:Play(swingFade)
-	VFX_Event:FireAllClients("SwingEffect", SwingEffect, char)
 	SoundsModule.PlaySound(WeaponSounds[currentWeapon].Combat.Swing, torso)
 
 	if plr then
@@ -241,6 +331,20 @@ function module.CancelAttack(char, npc)
 	char:SetAttribute("Attacking", false)
 	char:SetAttribute("Swing", false)
 	ServerCombatModule.stopAnims(hum)
+	-- Kill pending marker connections now: Stopped -> cleanupSwing is async,
+	-- and a Windup marker firing between stopAnims and Stopped would play
+	-- phantom VFX for a feinted swing.
+	if Connections[Identifier] then
+		for _, key in ipairs({ "Windup", "HitStart", "HitEnd" }) do
+			local conn = Connections[Identifier][key]
+			if conn then
+				pcall(function()
+					conn:Disconnect()
+				end)
+				Connections[Identifier][key] = nil
+			end
+		end
+	end
 	if HitBoxes[Identifier] then
 		pcall(function()
 			HitBoxes[Identifier]:Stop()
@@ -477,10 +581,10 @@ end
 function module.Blink(char, npc, target)
 	local plr = Players:GetPlayerFromCharacter(char)
 	local Identifier = plr or npc
-	if BlinkCooldowns[Identifier] and tick() - BlinkCooldowns[Identifier] < 0.5 then
+	if not CooldownManager.CanUse(Identifier, "Blink") then
 		return
 	end
-	BlinkCooldowns[Identifier] = tick()
+	CooldownManager.Set(Identifier, "Blink", 0.5)
 	IntentService.SetIntent(char, npc, "Blink")
 
 	local HRP = char:FindFirstChild("HumanoidRootPart")
@@ -491,15 +595,60 @@ function module.Blink(char, npc, target)
 	end
 	local Hit2nim = WeaponsAnimations[currentWeapon].Hit["Hit" .. char:GetAttribute("Combo")]
 
-	HRP.CFrame = target.HumanoidRootPart.CFrame * CFrame.new(0, 2, 0)
+	local startPos = HRP.Position
+	local targetHRP = target and target:FindFirstChild("HumanoidRootPart")
+	if not targetHRP then
+		return
+	end
+	local targetPos = targetHRP.Position
+	local displacement = targetPos - startPos
+	local travelDist = displacement.Magnitude
+	-- Fling fix: the CFrame snap preserves velocity, so sprint/fall/dive
+	-- momentum survived the teleport and slingshotted off the enemy's HRP
+	-- (Revenge already zeroes; Blink never did).
+	HRP.AssemblyLinearVelocity = Vector3.zero
+	HRP.AssemblyAngularVelocity = Vector3.zero
+	if travelDist > 0.1 then
+		-- Behind-them landing, ALWAYS, full distance: at the enemy's back on
+		-- their facing (not above — the head-top landing buried the hitbox
+		-- under floors). No sweep shortening: a locked target means the full
+		-- trip, geometry be damned (physics resolves the rare wall clip).
+		-- Grounded arrival, level facing, punish range.
+		local backDir = -targetHRP.CFrame.LookVector
+		backDir = Vector3.new(backDir.X, 0, backDir.Z)
+		if backDir.Magnitude < 0.01 then
+			backDir = Vector3.new(0, 0, 1)
+		else
+			backDir = backDir.Unit
+		end
+		local landing = Vector3.new(targetPos.X, targetPos.Y, targetPos.Z) + backDir * 3
+		-- Arrival angle: rotate the behind-offset ~35° off dead-center so we
+		-- land off-axis, still squared up facing their back-center.
+		do
+			local angle = math.rad(35)
+			local c, s = math.cos(angle), math.sin(angle)
+			local off = landing - targetPos
+			landing = targetPos + Vector3.new(off.X * c - off.Z * s, 0, off.X * s + off.Z * c)
+		end
+		HRP.CFrame = CFrame.lookAt(landing, Vector3.new(targetPos.X, landing.Y, targetPos.Z))
+		local cloneCount = math.clamp(math.floor(travelDist / 4), 1, 6)
+		for i = 1, cloneCount do
+			local spot = startPos:Lerp(landing, i / (cloneCount + 1))
+			EffectsModule.AfterImage(char, Hit2nim, nil, CFrame.lookAt(spot, spot + displacement.Unit))
+		end
+	else
+		HRP.CFrame = targetHRP.CFrame * CFrame.new(0, 2, 0)
+	end
 
 	--local BlinkAnim = Hum.Animator:LoadAnimation(WeaponsAnimations[currentWeapon].Blink):Play()
 	--SoundsModule.PlaySound(WeaponSounds[currentWeapon].Combat.Blink, HRP) will uncomment when blink sound is added
-	local Size = Vector3.new(5, 5, 5)
+	-- M1-esque placement: same size/offset as a swing (we land behind them
+	-- facing in, so a frontal M1 box covers them — no more floor-buried box).
+	local BlinkStats = WeaponsStatsModule.getStats(currentWeapon)
 	local BlinkHitbox = MuchachoHitbox.CreateHitbox()
 	BlinkHitbox.CFrame = HRP
-	BlinkHitbox.Size = Size
-	BlinkHitbox.Offset = CFrame.new(0, -2, 0)
+	BlinkHitbox.Size = BlinkStats.HitboxSize
+	BlinkHitbox.Offset = BlinkStats.HitboxOffset
 	local params = OverlapParams.new()
 	params.FilterDescendantsInstances = { char }
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -548,7 +697,7 @@ function module.CleanupForPlayer(identifier)
 		HitBoxes[identifier] = nil
 	end
 	FeintFlags[identifier] = nil
-	BlinkCooldowns[identifier] = nil
 	SwingHitLog[identifier] = nil
+	SwingQueue[identifier] = nil
 end
 return module

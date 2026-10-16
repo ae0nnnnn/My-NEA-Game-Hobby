@@ -1,6 +1,9 @@
 local StateMachine  = {}
 StateMachine.__index =  StateMachine
 
+-- Transition spam: flip true when tracing a state machine live.
+StateMachine.DEBUG = false
+
 
 export type StateDef = {
     Enter: ((obj:any) -> ())?,
@@ -58,8 +61,10 @@ function StateMachine:TransitionTo(nextState: string)
     self.TimeInState = 0
     self._new = true
 
-    --- Debug for testing
-    print(("[StateMachine] %s -> %s"):format(prev,nextState))
+    --- Debug for testing (gated: every transition fires this)
+    if StateMachine.DEBUG then
+        print(("[StateMachine] %s -> %s"):format(prev,nextState))
+    end
     local nextDef = self.States[nextState]
     assert(nextDef ~= nil, "[StateMachine] unknown state '" .. tostring(nextState) .. "'")
 

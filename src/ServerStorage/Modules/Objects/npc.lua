@@ -62,6 +62,7 @@ local CombatHelper = require(SSModules.Combat.CombatHelper)
 local Combat_Data = require(SSModules.Combat.Data.CombatData)
 local EquipModule = require(SSModules.Combat.EquipModule)
 local HelpfullModule = require(SSModules.Other.Helpful)
+local CooldownManager = require(SSModules.Combat.CooldownManager)
 local Movement = require(RS.Modules.Movement.Objects.Movement)
 local ServerTypes = require(SSModules.ServerTypes)
 local SpeedMods = require(RS.Modules.Movement.Ultils.Speed)
@@ -117,16 +118,31 @@ export type NPC = ServerTypes.NPC
 	@private
 	@within NPC
 ]=]
-local function CreateModel(npcName, Difficulty, MobType)
-	local TargetTemplate: Model = nil
+local function CreateModel(npcName, Difficulty, MobType): Model?
 	-- Then I would randomise hair, skintone, face etc once i make a customastion module
-	if Difficulty == "Boss" or MobType == "Humanoid" or MobType == "Human" then
-		TargetTemplate = NPCModels:FindFirstChild(npcName)
-	else
-		TargetTemplate = NPCModels[npcName]
+	-- NOTE: nil-tolerant lookup; the old direct-index branch errored on
+	-- missing templates instead of warning (npc:130 Clone-of-nil).
+	local TargetTemplate: Model? = NPCModels:FindFirstChild(npcName) :: any
+
+	if TargetTemplate == nil then
+		local available = {}
+		pcall(function()
+			for _, child in ipairs(NPCModels:GetChildren()) do
+				table.insert(available, child.Name)
+			end
+		end)
+		warn(string.format(
+			"[NPC] missing model template for %q (Difficulty=%s MobType=%s). Have: %s. Falling back to TestNPC/first model.",
+			tostring(npcName), tostring(Difficulty), tostring(MobType), table.concat(available, ", ")
+		))
+		TargetTemplate = NPCModels:FindFirstChild("TestNPC") or NPCModels:FindFirstChildWhichIsA("Model")
+	end
+	if TargetTemplate == nil then
+		warn(string.format("[NPC] no fallback model available for %q, aborting spawn.", tostring(npcName)))
+		return nil
 	end
 
-	return TargetTemplate:Clone()
+	return (TargetTemplate :: Model):Clone()
 end
 
 --[=[
@@ -185,12 +201,20 @@ function npc.new(NpcName: string, char: Model?): NPC
 		}, npc) :: any
 	) :: NPC
 	
-	local NPCinfo:NPC_Dictionary.Npc_Info = NPC_Dictionary.getStats(NpcName)
+	local NPCinfo: NPC_Dictionary.Npc_Info? = NPC_Dictionary.getStats(NpcName) :: any
+	if NPCinfo == nil then
+		warn(string.format("[NPC] no NPC_Info entry for %q, aborting spawn.", tostring(NpcName)))
+		return nil :: any
+	end
 	print(NPCinfo)
 	print(NPC_Dictionary)
-	self.MobType = NPCinfo.MobType
-	self.Difficulty = NPCinfo.Difficulty
+	self.MobType = (NPCinfo :: any).MobType
+	self.Difficulty = (NPCinfo :: any).Difficulty
 	self.Character = char or CreateModel(NpcName, self.Difficulty, self.MobType)
+	if self.Character == nil then
+		-- CreateModel already warned with the available template list.
+		return nil :: any
+	end
 
 	self.MovementObj = Movement.new(self)
 
@@ -211,7 +235,12 @@ function npc.new(NpcName: string, char: Model?): NPC
 	-- The Debuging brains are always going to be called "Brain" and the rest of the brains are going to be called after the npc type (ex: "Boss", "Smallfry", ect)
 	-- And because if the npc isn't a debug npc it wont have a brain we can use it as a flag for other things aswell
 	if not self.Character:FindFirstChild("Brain") then
-		local Brain: Script = Brain_Folder[self.Difficulty]:Clone()
+		-- One shared brain for every tier (tiers vary via NPC_Info.AIParams);
+		-- SlashStormSpammer keeps its bespoke brain.
+		local brainName = self.Difficulty == "SlashStormSpammer" and "SlashStormSpammer" or "Brain"
+		local brainTemplate = Brain_Folder:FindFirstChild(brainName)
+		assert(brainTemplate, "Missing brain for Difficulty " .. tostring(self.Difficulty))
+		local Brain: Script = (brainTemplate :: Script):Clone()
 		Brain.Parent = self.Character
 		self.Brain = Brain
 		
@@ -223,6 +252,16 @@ function npc.new(NpcName: string, char: Model?): NPC
 		self.Character:SetAttribute("CurrentWeapon", "Fractured_Kunai") -- defulat is meant to be whater the mob data is for tesing purposes i am using a hard set weapon
 		self.Character:SetAttribute("Blocking", 0)
 	    self.Character:SetAttribute("Karma", 0)
+		-- Base MF pool: STAT_POINTS carry no fatigue info yet, so default to
+		-- 100 until the SubStats pass wires real values. NPCs ignore Stamina
+		-- and Mana entirely (see Helpful ignore path + BlockingDecrease) --
+		-- MF is their only resource.
+		if self.Character:GetAttribute("MaxMF") == nil then
+			self.Character:SetAttribute("MaxMF", 100)
+		end
+		if self.Character:GetAttribute("MF") == nil then
+			self.Character:SetAttribute("MF", 0)
+		end
 		local Torso = self.Character:FindFirstChild("Torso")
 		HelpfullModule.ChangeWeapon(self, self.Character, Torso)
 		self:EquipWeapon()
@@ -248,6 +287,10 @@ function npc.new(NpcName: string, char: Model?): NPC
 		end
 
 	end
+
+	-- Combat-state defaults (HyprArmour/SuperArmour/Casting/TrueStun/
+	-- TrueRagdoll). Single choke for fresh spawns and pre-built-Brain dummies.
+	HelpfullModule.EnsureCombatStates(self.Character)
 
 	-- Replace default Roblox Animate with Movement-driven NPC Animate (cloned per instance)
 	local defaultAnimateScript = self.Character:FindFirstChild("Animate")
@@ -491,6 +534,7 @@ function npc:Destroy()
 		if isGroupEmpty then ActiveGroups[myGroupName] = nil end
 	end
 	CharToNPC[self.Character] = nil
+	CooldownManager.ClearForPlayer(self)
 	self.Character:Destroy()
 	table.clear(self)
 	table.freeze(self)

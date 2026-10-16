@@ -14,13 +14,14 @@ local Helpful = require(SSModules.Other.Helpful)
 local StatFormulas = require(SSModules.Other.StatFormulas)
 local WeaponStats = require(SSModules.Dictionaries.WeaponStats)
 local IntentService = require(SSModules.Combat.IntentService)
+local CooldownManager = require(SSModules.Combat.CooldownManager)
 local NpcModule = require(SSModules.Objects.npc)
 local VFX_Event = Events.VFX
 local SoundsModule = require(RS.Modules.Combat.SoundsModule)
 local WeaponSounds = SoundService.SFX.Weapons
 
 local SKILL_NAME = "SlashStorm"
-local COOLDOWN = 8
+-- Base cooldown lives in SkillInfo (SlashStorm.Cooldown); resolved via CooldownManager.
 local TARGET_INTERVAL = 0.1
 local HITBOX_SIZE = Vector3.new(5, 5, 5)
 local DURATION_CAP = 4
@@ -30,7 +31,6 @@ local SkillsAnimations = RS.Animations:FindFirstChild("Skills")
 local WPNAnimations = SkillsAnimations and SkillsAnimations:FindFirstChild("WPN")
 local SlashStormAnim = WPNAnimations and WPNAnimations:FindFirstChild("SlashStorm")
 
-local Cooldowns = {}
 local ActiveStates = {}
 
 function SlashStorm.OnHit(char, npc, state, hit, humanoid)
@@ -59,18 +59,17 @@ function SlashStorm.OnHit(char, npc, state, hit, humanoid)
 	local weaponData = WeaponStats.getStats(currentWeapon)
 	local Enpc = NpcModule.GetNpcFromCharacter(eChar)
 
-	local stop = Helpful.CheckForStatus(
+	-- Storm hits skip hypr-parry checks (multi-hit must not feed hypr);
+	-- armour falls through (damage still lands, storm applies no stun anyway).
+	local stop, result = Helpful.CheckForStatus(
 		eChar,
 		char,
 		Enpc,
 		weaponData.BlockDmg,
 		HRP.CFrame,
-		true,
-		true,
-		true,
-		false
+		{ CheckHyprParry = false }
 	)
-	if stop then
+	if stop and result ~= "HyprArmoured" and result ~= "SuperArmoured" then
 		return
 	end
 
@@ -130,7 +129,7 @@ function SlashStorm.start(char, npc)
 		return
 	end
 
-	if Cooldowns[identifier] and tick() - Cooldowns[identifier] < COOLDOWN then
+	if not CooldownManager.CanUse(identifier, SKILL_NAME) then
 		return
 	end
 
@@ -138,7 +137,7 @@ function SlashStorm.start(char, npc)
 		return
 	end
 
-	if Helpful.ManageStamina(char, "Skill", SKILL_NAME) then
+	if Helpful.ManageCosts(char, SKILL_NAME) then
 		return
 	end
 
@@ -147,7 +146,7 @@ function SlashStorm.start(char, npc)
 		return
 	end
 
-	Cooldowns[identifier] = tick()
+	CooldownManager.Set(identifier, SKILL_NAME)
 
 	local hum = char.Humanoid
 	local state = {
@@ -162,6 +161,11 @@ function SlashStorm.start(char, npc)
 
 	IntentService.SetIntent(char, npc, SKILL_NAME)
 	char:SetAttribute("Attacking", true)
+	-- Held-skill window: uninterruptable (damage still lands) + regen/MF
+	-- frozen until cleanup. Set after the ManageCosts gate above so rejected
+	-- casts never grant a free window.
+	char:SetAttribute("Casting", true)
+	char:SetAttribute("HyprArmour", true)
 
 	local function cleanup()
 		if state.cleaned then
@@ -187,6 +191,8 @@ function SlashStorm.start(char, npc)
 		if char.Parent then
 			IntentService.SetIntent(char, npc, "None")
 			char:SetAttribute("Attacking", false)
+			char:SetAttribute("Casting", false)
+			char:SetAttribute("HyprArmour", false)
 		end
 
 		ActiveStates[identifier] = nil

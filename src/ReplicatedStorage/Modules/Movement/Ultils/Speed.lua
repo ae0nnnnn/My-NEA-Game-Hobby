@@ -13,8 +13,14 @@ local CONFIG = {
 	-- Only 75% of the raw curve bonus applies to speeds (25% global reduction).
 	BonusReduction = 0.75,
 	-- Dodge scales at a fraction of the (already reduced) AGL curve so it stays
-	-- powerful but never runaway.
-	DodgeAGLStrength = 0.25,
+	-- powerful but never runaway. 0.43 hits the 14.5/10 = 1.45 standing ratio
+	-- (1 + 0.43 * (AGLMult(99) - 1) = 1.449).
+	DodgeAGLStrength = 0.43,
+	-- Fighting Momentum (§4): swing-speed boost while the server-held
+	-- FightingMomentum attribute is true. CombatHelper derives anim speed AND
+	-- swingReset/attackSpeed recovery from GetAttackSpeed, so this one knob
+	-- does both. Opening bid -- playtest feel decides.
+	FightingMomentumAttackMult = 1.25,
 }
 
 local BASE_AGL = 10 -- Starting stat point value; Data.lua speeds are tuned here (mult = 1.0)
@@ -133,15 +139,20 @@ function SpeedModule.GetMaxDodgeSpeed(char)
 end
 
 --- Attack animation speed, softly scaled by AGL so high AGL feels faster but never runaway.
---- Uses 25% of the AGL curve bonus, capped at 1.2. Respects AttackSpeedMultiplier attribute and IsLow.
---- Nerf lever: reduce 0.25 to 0.15 or lower cap if too strong.
+--- Uses 20% of the AGL curve bonus, capped at 1.2. Respects AttackSpeedMultiplier attribute and IsLow.
+--- Fighting Momentum multiplies after the AGL cap (up to ~1.5x at high AGL).
+--- Nerf lever: reduce 0.20 to 0.15 or lower cap if too strong.
 function SpeedModule.GetAttackSpeed(char)
 	local AGL = char and char:GetAttribute("AGL") or BASE_AGL
 	local aglMult = SpeedModule.AGLMult(AGL)
 	local attackMult = 1 + 0.20 * (aglMult - 1)
 	if attackMult > 1.2 then attackMult = 1.2 end
 	if attackMult < 1 then attackMult = 1 end
-	return attackMult * SpeedModule.GetSpeedMult(char, "Attack") * SpeedModule.GetIsLowFactor(char)
+	local fightingMult = 1.0
+	if char and char:GetAttribute("FightingMomentum") == true then
+		fightingMult = CONFIG.FightingMomentumAttackMult
+	end
+	return attackMult * SpeedModule.GetSpeedMult(char, "Attack") * SpeedModule.GetIsLowFactor(char) * fightingMult
 end
 
 SpeedModule.CONFIG = CONFIG

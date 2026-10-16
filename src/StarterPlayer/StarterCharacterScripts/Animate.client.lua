@@ -17,6 +17,7 @@ local Sprint = require(RS.Modules.Movement.Mechnanics.Sprinting)
 local DoubleJump = require(RS.Modules.Movement.Mechnanics.DoubleJump)
 local MovementData = require(RS.Modules.Movement.Data)
 local SpeedMods = require(RS.Modules.Movement.Ultils.Speed)
+local FlowManager = require(RS.Modules.Movement.Ultils.Flow)
 local ClientHelpfull = require(RS.Modules.ClientHelpfull)
 
 local VFXFolder = workspace:WaitForChild("VFX")
@@ -348,6 +349,34 @@ MovementEvent.OnClientEvent:Connect(function(action, forced)
         return
     end
 
+    -- Spot-dodge success-cancel (punish pass §3): kill the recovery mover
+    -- locally. NOT DodgeCancel() -- that would refund stamina and re-mark.
+    if action == "DodgeSuccessCancel" then
+        local stop = object.InfoTable and object.InfoTable.Dodge and object.InfoTable.Dodge.Stop
+        if stop then
+            stop()
+        end
+        FlowManager.OnCombatSuccess(object, "Dodge")
+        return
+    end
+
+    -- Combat mint (§5): targeted server remotes on combat success. Hit lands
+    -- as the attacker, dodge/parry evades as the defender.
+    if action == "HitLanded" then
+        FlowManager.OnCombatSuccess(object, "Hit")
+        return
+    end
+
+    if action == "DodgeLanded" then
+        FlowManager.OnCombatSuccess(object, "Dodge")
+        return
+    end
+
+    if action == "ParryLanded" then
+        FlowManager.OnCombatSuccess(object, "Parry")
+        return
+    end
+
     if action == "AstralDodge" then
         local WasSprinting = object.IsActing.IsSprinting
         local WasExSprinting = object.IsActing.IsEXSprinting
@@ -563,6 +592,35 @@ Hum.StateChanged:Connect(function(_, newState) -- other state stuff
 		-- (DoubleJump already kills it mid-air via CancelConflictingActions.)
 		if object.InfoTable.Dodge and object.InfoTable.Dodge.Type == "Dive" then
 			pcall(function() (object.InfoTable.Dodge.Stop :: () -> ())() end)
+			-- Landing stub (bounce/roll plan): capture the window, kill the
+			-- fall. Stop() destroys the mover but leaves live velocity —
+			-- touchdown at 100+ down is the fling. Y-only zero: dive dies,
+			-- forward run-out survives.
+			pcall(function()
+				local character = object.char
+				local rootPart = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if rootPart then
+					object.States.JustLandedAt = os.clock()
+					object.States.LastFallSpeed = math.max(0, -rootPart.AssemblyLinearVelocity.Y)
+					object.States.WasDiving = true
+					-- Whole rig, not just the root: limbs are separate
+					-- assemblies and keep plunging at dive speed after an
+					-- HRP-only zero — legs spearing the floor is the pop.
+					-- Vertical dies outright; horizontal bleeds hard: landing
+					-- at 100+ ground speed isn't a run-out, it's a railgun
+					-- (friction alone takes seconds, any lip launches you).
+					for _, descendant in ipairs(character:GetDescendants()) do
+						if descendant:IsA("BasePart") then
+							local partVelocity = descendant.AssemblyLinearVelocity
+							descendant.AssemblyLinearVelocity = Vector3.new(
+								partVelocity.X * 0.35,
+								0,
+								partVelocity.Z * 0.35
+							)
+						end
+					end
+				end
+			end)
 		end
 		DoubleJump.Reset(object)
 		if object.InfoTable.Climb then

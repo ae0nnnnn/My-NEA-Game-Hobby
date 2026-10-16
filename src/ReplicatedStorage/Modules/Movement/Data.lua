@@ -23,6 +23,7 @@ export type DataSet = {
 	DodgeCooldown: number,
 	DodgeCancelCooldown: number,
 	AirDodgeMultiplier: number,
+	AirDodgeDuration: number,
 	AirDodgeBonusMultiplier: number,
 	AirDodgeBonusWindow: number,
 	AirDodgeCamPitchAngle: number,
@@ -31,6 +32,8 @@ export type DataSet = {
 	DodgeDecayTime: number,
 	DodgePeakScale: number,
 	DodgeMinCarry: number,
+	DodgeCruiseEnd: number,
+	DodgeGlideDuration: number,
 
 	--// Dive (E + IsInAir stance: accelerating forward-then-down arc,
 	--// no time limit, killed by Landed / DoubleJump only)
@@ -128,30 +131,38 @@ local DataTable: DataSet = {
 	SprintFov = 80,
 	ExSprintFov = 85,
 
-	--// Dodge
-	DodgeSpeed = 75,
-	MaxDodgeSpeed = 120,
+	--// Dodge (retuned 2026-09-30: old peaks ran ~2x over the 10 → 14.5 target)
+	DodgeSpeed = 40,
+	MaxDodgeSpeed = 65,
 	DodgeDuration = 0.25,
 	DodgeCooldown = 0.55,
 	DodgeCancelCooldown = 0.5,
-	AirDodgeMultiplier = 1.08,
+	AirDodgeMultiplier = 1.15,
+	AirDodgeDuration = 0.45,
 	AirDodgeBonusMultiplier = 1.5,
 	AirDodgeBonusWindow = 1.0,
 	AirDodgeCamPitchAngle = 90,
-	DodgeMomentumRetention = 0.5,
+	DodgeMomentumRetention = 0.20,
 	DodgeAccelTime = 0.04,
 	DodgeDecayTime = 0.29,
 	DodgePeakScale = 1.18,
 	DodgeMinCarry = 0.32,
+	-- Cruise end of the dodge velocity curve (see Dodge.lua heartbeat phases:
+	-- accel -> cruise to CruiseEnd -> cubic decay). Stop/total durations are
+	-- CruiseEnd + decay so the curve completes instead of freezing mid-tail.
+	DodgeCruiseEnd = 0.15,
+	-- Post-air-dodge glide keeper: how long handoff drift is held after the
+	-- mover dies. Air-only, physics, no iframes.
+	DodgeGlideDuration = 0.35,
 
 	--// Dive
-	DiveSpeedBoost = 1.12,
+	DiveSpeedBoost = 1.25,
 	DiveCooldown = 0.55,
-	DiveAccel = 140,
+	DiveAccel = 170,
 	DiveMaxSpeed = 180,
-	DiveArcTime = 0.40,
+	DiveArcTime = 0.65,
 	DiveEntryBias = 0.15,
-	DiveEndBias = 0.85,
+	DiveEndBias = 0.60,
 	-- Extra local-X pitch on the dive align: the dive pose is authored
 	-- face-up (+90 deg about X off the root), so the root pitches -90 to put
 	-- the body headfirst along the fall line. Tune if the pose changes.

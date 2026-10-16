@@ -22,9 +22,6 @@ local function StartResting(MovementObj:ClientTypes.MovementObj)
     MovementObj:ClearWalkAnims()
 
     
-
-
-
     local function RestStop()
         if not MovementObj.States.IsResting then return end 
         restingAnim:Stop()

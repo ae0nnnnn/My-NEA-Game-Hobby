@@ -1,0 +1,3 @@
+# Obsidian cache — no code, produces zero nodes and slows extraction.
+# Graphify-only: does NOT affect git or local tools (fuzzy finder still sees everything).
+Vault/.obsidian/

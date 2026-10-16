@@ -110,4 +110,6 @@ function EquipModule.UnequipWeapon(char, npc)
 	end)
 end
 
+
+
 return EquipModule

@@ -124,6 +124,99 @@ local function destroyFlankConstraint()
 	end
 end
 
+-- Combat face-lock — AlignOrientation while in Combat/Parrying so M1s land
+-- on strafing players. Mirrors the flank lock; separate instances so the two
+-- never destroy each other. Flank wins when both want it (already facing).
+local isFacingLockedForCombat = false
+local combatAlignOrientation: AlignOrientation? = nil
+local combatAttachment: Attachment? = nil
+
+local function ensureCombatConstraint()
+	if combatAlignOrientation and combatAlignOrientation.Parent then return end
+	local attachmentForCombat = Instance.new("Attachment")
+	attachmentForCombat.Name = "CombatAttachment"
+	attachmentForCombat.Parent = humanoidRootPart
+	local alignForCombat = Instance.new("AlignOrientation")
+	alignForCombat.Name = "CombatAlign"
+	alignForCombat.Attachment0 = attachmentForCombat
+	alignForCombat.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	alignForCombat.RigidityEnabled = false
+	alignForCombat.Responsiveness = 200
+	alignForCombat.MaxTorque = 500000
+	alignForCombat.MaxAngularVelocity = math.huge
+	alignForCombat.Parent = humanoidRootPart
+	combatAttachment = attachmentForCombat
+	combatAlignOrientation = alignForCombat
+end
+
+local function destroyCombatConstraint()
+	if combatAlignOrientation then
+		pcall(function() combatAlignOrientation:Destroy() end)
+		combatAlignOrientation = nil
+	end
+	if combatAttachment then
+		pcall(function() combatAttachment:Destroy() end)
+		combatAttachment = nil
+	end
+end
+
+local function releaseCombatLock()
+	if isFacingLockedForCombat then
+		isFacingLockedForCombat = false
+		if not isFacingLockedForFlank then
+			pcall(function() humanoidInstance.AutoRotate = true end)
+		end
+		destroyCombatConstraint()
+	end
+end
+
+local function updateFacingForCombat(aiObject: any, currentTarget: Model?)
+	-- Flank lock already faces the player — don't double-torque.
+	if isFacingLockedForFlank then
+		releaseCombatLock()
+		return
+	end
+	local state = aiObject and aiObject._sm and aiObject._sm.Current or nil
+	local wantsLock = (state == "Combat" or state == "Parrying")
+		and currentTarget ~= nil
+		and currentTarget.Parent ~= nil
+		and npcCharacter:GetAttribute("IsTransforming") ~= true
+	if wantsLock then
+		-- Skip while wallrun/slide owns movement (Addendum A future).
+		local acting = movementObject and movementObject.IsActing or nil
+		local states = movementObject and movementObject.States or nil
+		if acting and (acting.WallRunning == true) then
+			releaseCombatLock()
+			return
+		end
+		if states and (states.ISSliding == true) then
+			releaseCombatLock()
+			return
+		end
+		local targetRootPart = (currentTarget :: Model):FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not targetRootPart then
+			releaseCombatLock()
+			return
+		end
+		if not isFacingLockedForCombat then
+			isFacingLockedForCombat = true
+			pcall(function() humanoidInstance.AutoRotate = false end)
+			ensureCombatConstraint()
+		end
+		local npcPositionForLook = humanoidRootPart.Position
+		local targetPositionForLook = targetRootPart.Position
+		local flatLookPosition = Vector3.new(targetPositionForLook.X, npcPositionForLook.Y, targetPositionForLook.Z)
+		if (flatLookPosition - npcPositionForLook).Magnitude > 0.5 and combatAlignOrientation then
+			local lookCFrame = CFrame.lookAt(npcPositionForLook, flatLookPosition)
+			pcall(function()
+				(combatAlignOrientation :: AlignOrientation).CFrame = lookCFrame.Rotation
+			end)
+		end
+	else
+		releaseCombatLock()
+	end
+end
+
 local function updateFacingForFlanker(currentTarget: Model?)
 	if not currentTarget or not currentTarget.Parent then
 		if isFacingLockedForFlank then
@@ -194,8 +287,10 @@ heartbeatConnection = RunService.Heartbeat:Connect(function()
 		local aggroRangeForSprint = aiObjectForSprint and aiObjectForSprint.AggroRange or 30
 		updateSprintStateForFlanker(distanceToTargetForSprint, aggroRangeForSprint)
 		updateFacingForFlanker(currentTargetForSprint)
+		updateFacingForCombat(aiObjectForSprint, currentTargetForSprint)
 	else
 		updateFacingForFlanker(nil)
+		updateFacingForCombat(aiObjectForSprint, nil)
 	end
 end)
 
@@ -209,5 +304,6 @@ humanoidInstance.Died:Connect(function()
 		pcall(function() humanoidInstance.AutoRotate = true end)
 	end
 	destroyFlankConstraint()
+	releaseCombatLock()
 	pcall(function() movementObject:ClearWalkAnims() end)
 end)

@@ -408,7 +408,11 @@ function InventoryManager.LoadInventory(plr: Player)
 
 	local obj = PLR.GetPLRFromPlayer(plr)
 	if obj then
-		InventoryEvent:FireClient(plr, "InventoryChanged", obj.Data.Inventory, obj.Data.Accessories)
+		-- Contract is (Inventory, Skills) — see GetInventory in
+		-- InventoryServer. Accessories here once clobbered the client's
+		-- skill table whenever no hat was equipped (Hat == nil slipped
+		-- the shape check), emptying the hotbar every load.
+		InventoryEvent:FireClient(plr, "InventoryChanged", obj.Data.Inventory, obj.Data.Skills)
 	end
 end
 return InventoryManager

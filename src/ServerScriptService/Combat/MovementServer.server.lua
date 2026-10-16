@@ -198,8 +198,11 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 	end
 
 	if action == "Dodge" then
+		-- Full-slide iframes (curve-completion 2026-10-15): ground mirrors the
+		-- client Normal stopDur (cruiseEnd + decay = 0.44), not the 0.25
+		-- stamina budget. Spot (no mover) inherits the same window; air 0.49.
 		local Config = {
-			DashDur = MovementData.Data.DodgeDuration,
+			DashDur = MovementData.Data.DodgeCruiseEnd + MovementData.Data.DodgeDecayTime,
 			Buffer_distance = 10.0, -- Increased slightly to fully cushion network-to-physics latency
 		}
 
@@ -226,11 +229,17 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 			return
 		end
 
-		-- AUTHORITATIVE AIR STATE (mirrored from the server Humanoid)
+		-- AUTHORITATIVE AIR STATE (mirrored from the server Humanoid).
+		-- Resolved server-side so a client can never talk its way into the
+		-- longer air budget; everything below (trail, window, gravity) follows it.
 		local isAir = Validator.IsAirborne(plr)
+		if isAir then
+			Config.DashDur = MovementData.Data.DodgeCruiseEnd
+				+ (MovementData.Data.AirDodgeDuration - MovementData.Data.DodgeAccelTime - 0.07)
+		end
 
 		if isAir then
-			VFX_Event:FireAllClients("Trail", char, MovementData.Data.DodgeDuration)
+			VFX_Event:FireAllClients("Trail", char, Config.DashDur)
 		end
 
 		char:SetAttribute("Dodging", true)
@@ -263,6 +272,8 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 
 		local StartTime = workspace:GetServerTimeNow()
 		local StartPosition = HRP.Position
+		-- StatesViewer stamp (display-only, tick() base for cross-boundary reads).
+		char:SetAttribute("DodgeExpire", tick() + Config.DashDur)
 
 		ActiveDodges[plr] = {
 			StartTime = StartTime,
@@ -303,6 +314,9 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 				if TrackedVictim.WasAirborne then
 					local gravityVectorMagnitude = (workspace.Gravity * Config.DashDur) * timeWindow
 					ExpectedDistance = ExpectedDistance + gravityVectorMagnitude
+					-- Post-dodge glide keeper: client holds handoff drift briefly
+					-- after the mover dies, so the budget covers it.
+					ExpectedDistance = ExpectedDistance + TrackedVictim.Speed * MovementData.Data.DodgeGlideDuration
 				end
 
 				local MaxDistance = ExpectedDistance + Config.Buffer_distance
@@ -330,13 +344,34 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 			warn(string.format("[ANTI-CHEAT] %s State Stacking done on dodge cancel", plr.Name))
 			return
 		end
+		-- Manual cancel only banks if a dodge was actually live (the validator
+		-- also gates, but the handler must not mark on ghosts).
+		if not MovementObj.IsActing.Dodging and char:GetAttribute("Dodging") ~= true then
+			return
+		end
 		Helpful.RefundStamina(char, action)
 
 		-- Synchronize server object state tracking properties
 		MovementObj.IsActing.Dodging = false
+		-- Bugfix: the expiry path clears both flags; cancel only cleared one,
+		-- leaving a stale Dodging attribute behind.
+		char:SetAttribute("Dodging", false)
 		Flowmanager.OnDodgeEnd(MovementObj, function() end)
 
+		-- Bank the Manual punish mark: 1.0s, version-guarded, consumed at swing.
+		local ver = (char:GetAttribute("PostDodgeVer") or 0) + 1
+		char:SetAttribute("PostDodgeVer", ver)
+		char:SetAttribute("PostDodgeMark", "Manual")
+		-- StatesViewer stamp (display-only, tick() base; ver guard still owns clears).
+		char:SetAttribute("PostDodgeExpire", tick() + 1.0)
+		task.delay(1.0, function()
+			if char.Parent and char:GetAttribute("PostDodgeVer") == ver then
+				char:SetAttribute("PostDodgeMark", nil)
+			end
+		end)
+
 		VFX_Event:FireAllClients("Highlight", char, 0.5, Color3.fromRGB(173, 173, 173), Color3.fromRGB(255, 255, 255))
+		VFX_Event:FireAllClients("Trail", char, 0.6)
 	end
 
 	if action == "Dive" then
@@ -350,11 +385,6 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 			return
 		end
 
-		-- Same 20 stamina price as a dodge, shared pool.
-		if Helpful.ManageStamina(char, "Dodge") then
-			warn(string.format("[ANTI-CHEAT] %s Stamina Spoofing for Dive", plr.Name))
-			return
-		end
 
 		local isAir = Validator.IsAirborne(plr)
 		if not isAir then
@@ -476,6 +506,8 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 			task.cancel(ClimbTimers[plr])
 		end
 		char:SetAttribute("IsClimbing", true)
+		-- StatesViewer stamp (display-only, tick() base; refreshed per push).
+		char:SetAttribute("ClimbExpire", tick() + 2)
 		ClimbTimers[plr] = task.delay(2, function()
 			if char and char.Parent then
 				char:SetAttribute("IsClimbing", false)

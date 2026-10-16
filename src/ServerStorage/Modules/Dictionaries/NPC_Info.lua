@@ -1,6 +1,6 @@
 local NPC_Info = {}
 
----// END is misssing as npcs dont have to worry about stamina so its not needed adn for downtime they would always use the base time
+---// END is misssing as npcs dont have to worry about stamina so its not needed and for downtime they would always use the base time
 
 local info = {
 	["TestNPC"] = {
@@ -14,8 +14,6 @@ local info = {
 		Drops = {},
 		STAT_POINTS = {
 			VIT = 10,
-			Stamina = 255,
-			MaxStamina = 255,
 			STR = 10,
 			SPT = 10,
 			DEX = 10,
@@ -35,8 +33,6 @@ local info = {
 		Drops = {},
 		STAT_POINTS = {
 			VIT = 10,
-			Stamina = 255,
-			MaxStamina = 255,
 			STR = 10,
 			SPT = 10,
 			DEX = 10,
@@ -56,8 +52,6 @@ local info = {
 		Drops = {},
 		STAT_POINTS = {
 			VIT = 10,
-			Stamina = 255,
-			MaxStamina = 255,
 			STR = 10,
 			SPT = 10,
 			DEX = 10,
@@ -77,8 +71,6 @@ local info = {
 		Drops = {},
 		STAT_POINTS = {
 			VIT = 10,
-			Stamina = 255,
-			MaxStamina = 255,
 			STR = 10,
 			SPT = 10,
 			DEX = 10,
@@ -98,8 +90,6 @@ local info = {
 		Drops = {},
 		STAT_POINTS = {
 			VIT = 10,
-			Stamina = 255,
-			MaxStamina = 255,
 			STR = 10,
 			SPT = 10,
 			DEX = 10,
@@ -120,8 +110,6 @@ local info = {
 		Drops = {},
 		STAT_POINTS = {
 			VIT = 10,
-			Stamina = 255,
-			MaxStamina = 255,
 			STR = 10,
 			SPT = 10,
 			DEX = 10,
@@ -143,8 +131,6 @@ local info = {
 		Drops = {},
 		STAT_POINTS = {
 			VIT = 10,
-			Stamina = 255,
-			MaxStamina = 255,
 			STR = 10,
 			SPT = 10,
 			DEX = 10,
@@ -158,58 +144,66 @@ local AIParams = {
 	SmallFry = {
 		AggroRange = 36,
 		AttackRange = 10,
-		ReactionTime = 0.2215,
+		ReactionTime = 0.17,
 		LowHealthThreshold = 0.18,
 		RetreatDuration = 1.0,
-		BlockChance = 0.20,
-		ParryChance = 0.32,
-		HyprParryChance = 0.03,
+		BlockChance = 0.30,
+		ParryChance = 0.55,
+		HyprParryChance = 0.08,
 		DodgeChance = 0.18,
+		-- Inverted dice: base WHIFF chance (parry is the default). Proposed
+		-- defaults, Aeon/Hypr bless from feel. Fatigue/feint terms live in
+		-- DefensiveReact; existing Parry/Block numbers untouched.
+		WhiffBase = 0.16,
 	},
 	MiniBoss = {
 		AggroRange = 40,
 		AttackRange = 10,
-		ReactionTime = 0.35,
+		ReactionTime = 0.30,
 		LowHealthThreshold = 0.3,
 		RetreatDuration = 1.2,
 		BlockChance = 0.25,
-		ParryChance = 0.4,
-		HyprParryChance = 0.05,
+		ParryChance = 0.6,
+		HyprParryChance = 0.10,
 		DodgeChance = 0.2,
+		WhiffBase = 0.12,
 	},
 	Elite = {
 		AggroRange = 50,
 		AttackRange = 12,
-		ReactionTime = 0.2,
+		ReactionTime = 0.17,
 		LowHealthThreshold = 0.35,
 		RetreatDuration = 0.8,
 		BlockChance = 0.4,
-		ParryChance = 0.6,
-		HyprParryChance = 0.08,
+		ParryChance = 0.75,
+		HyprParryChance = 0.12,
 		DodgeChance = 0.3,
+		WhiffBase = 0.09,
 	},
 	SuperEnemy = {
 		AggroRange = 60,
 		AttackRange = 14,
-		ReactionTime = 0.15,
+		ReactionTime = 0.13,
 		LowHealthThreshold = 0.4,
 		RetreatDuration = 0.4,
 		BlockChance = 0.5,
-		ParryChance = 0.7,
-		HyprParryChance = 0.12,
+		ParryChance = 0.85,
+		HyprParryChance = 0.16,
 		DodgeChance = 0.4,
+		WhiffBase = 0.07,
 	},
 
 	Boss = {
 		AggroRange = 60,
 		AttackRange = 14,
-		ReactionTime = 0.15,
+		ReactionTime = 0.13,
 		LowHealthThreshold = 0.4,
 		RetreatDuration = 0, -- bosses likely never retreat
 		BlockChance = 0.4,
-		ParryChance = 0.6,
+		ParryChance = 0.8,
 		DodgeChance = 0.3,
-		HyprParryChance = 0.08,
+		HyprParryChance = 0.14,
+		WhiffBase = 0.05,
 	},
 }
 

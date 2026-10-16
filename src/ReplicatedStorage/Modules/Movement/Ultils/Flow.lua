@@ -31,9 +31,21 @@ local Config = {
 
     TransitionCushion = 0.12,            
 
-    MomentumDecayRate = 4.5,            
-    MaxMomentumBonus = 0.30,            
-    BaseMomentum = 100,   
+    MomentumDecayRate = 4.5,
+    MaxMomentumBonus = 0.30,
+    BaseMomentum = 100,
+    -- Combat mint (§5): pool points granted client-side on combat success
+    -- (server tags only flip the FightingMomentum attribute + tint; the bar
+    -- number lives here and combat never wrote to it before).
+    CombatMomentum = {
+        Dodge = 9,
+        Hit = 5,
+        Parry = 10,
+    },
+    -- Fighting Momentum (§4): while the server-held FightingMomentum attribute
+    -- is true, only this fraction of the momentum-pool boost applies.
+    -- FlowBonus chain/trick bonuses are untouched by design.
+    FightingMomentumEfficiency = 0.5,
 
     MomentumRetainOnCrouch = 0.25,      
     CrouchMomentumDrainMultiplier = 2.5, 
@@ -169,7 +181,11 @@ function FlowManager.StartSpeedLerp(MovementObj: ClientTypes.MovementObj)
 
         -- Absolute-base multiplier so a larger AGL-scaled pool actually raises
         -- the top speed bonus instead of just slowing the fill.
-        local momentumMultiplier = 1.0 + ((flow.Momentum / Config.BaseMomentum) * Config.MaxMomentumBonus)
+        -- Fighting Momentum: combat halves momentum-boost efficiency (server
+        -- attribute truth; both client and server heartbeats run this line).
+        local fighting = hum.Parent and hum.Parent:GetAttribute("FightingMomentum") == true
+        local efficiency = if fighting then Config.FightingMomentumEfficiency else 1.0
+        local momentumMultiplier = 1.0 + ((flow.Momentum / Config.BaseMomentum) * Config.MaxMomentumBonus * efficiency)
         local finalSpeed = flow.CurrentSpeed * flow.FlowBonus * momentumMultiplier * flow.GlobalSpeedMult
         local clampedSpeed = math.clamp(finalSpeed, 0, flow.TargetSpeed * Config.MaxFlowBonus* flow.GlobalSpeedMult)
 
@@ -516,6 +532,18 @@ function FlowManager.OnDoubleJump(MovementObj: ClientTypes.MovementObj)
 
     FlowManager.OnMechanicJump(MovementObj, "DoubleJump")
     flow.Momentum = math.min(flow.MaxMomentum, flow.Momentum + 10)
+end
+
+-- Combat mint (§5): client-side pool gain on combat success. Called from the
+-- client's MovementEvent handler on targeted server remotes ("HitLanded" /
+-- "DodgeLanded" / "ParryLanded") — never from VFX broadcasts, which can't
+-- attribute who earned it.
+function FlowManager.OnCombatSuccess(MovementObj: ClientTypes.MovementObj, kind: string)
+    local flow = VerifyFlowStructure(MovementObj)
+    local gain = Config.CombatMomentum[kind] or 0
+    if gain > 0 then
+        flow.Momentum = math.min(flow.MaxMomentum, flow.Momentum + gain)
+    end
 end
 
 function FlowManager.GetFlowBonus(MovementObj: ClientTypes.MovementObj): number

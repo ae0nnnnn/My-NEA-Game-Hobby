@@ -1,5 +1,9 @@
 local PassiveManger = {}
 local RS = game:GetService("ReplicatedStorage")
+local SS = game:GetService("ServerStorage")
+
+local CombatTagService = require(SS.Modules.Combat.CombatTagService)
+local HelpfulModule = require(SS.Modules.Other.Helpful)
 
 local Events = RS.Events
 local UI_Update = Events.UI_Update
@@ -13,10 +17,6 @@ local CritDropoffRate = 0.02
 local BaseCritRate = 0.15 -- In %
 local MaxCritRate = 0.45 -- Max Crit from DEX
 
-local MaxdownTime = 22
-local Reduction_Range = 2
-local K_Time = 15 -- "the half life constant"
-
 local function CalcCrit(DEX: number)
 	local roll = math.random(1, 100)
 
@@ -27,42 +27,6 @@ local function CalcCrit(DEX: number)
 		return true
 	else
 		return false
-	end
-end
-
-local function Ragdoll(char, ragtime)
-	task.spawn(function()
-		if char:GetAttribute("IsRagdoll") then
-			return
-		end
-
-		char:SetAttribute("IsRagdoll", true)
-		task.wait(ragtime)
-		char:SetAttribute("IsRagdoll", false)
-		char:SetAttribute("Iframes", true)
-		task.wait(0.6)
-		char:SetAttribute("Iframes", false)
-	end)
-end
-
-local function DamageDealer(char, damage)
-	local hum = char:FindFirstChildOfClass("Humanoid") :: Humanoid
-	if not hum or not char then
-		return
-	end
-
-	if hum.Health > damage then
-		hum:TakeDamage(damage) -- Take the damage
-	else
-		hum.Health = 1
-		-- This is where the knockdown logic would go
-		local END = char:GetAttribute("END") or 1
-		local downtime = MaxdownTime - (Reduction_Range * (END / (END + K_Time)))
-		Ragdoll(char, downtime)
-		char:SetAttribute("Downed", true)
-		task.delay(downtime, function()
-			char:SetAttribute("Downed", false)
-		end)
 	end
 end
 
@@ -122,12 +86,12 @@ function PassiveManger.M1LandedPassive(attackerObj, defenderObj, damage, STAT_PO
 				if defenderObj.Element then
 					defenderObj.Element.Data.Dodges = math.max(0, DodgeCounter - 1)
 				end
-				defenderChar:SetAttribute("InCombat", true)
-				DamageDealer(defenderChar, MultipliedDamage)
+				CombatTagService.TagCombat(defenderChar, attackerChar)
+				HelpfulModule.DamageDealer(defenderChar, MultipliedDamage)
 				Attack_Dodged = true
 				damageAlreadydealt = true
 			else
-				DamageDealer(defenderChar, MultipliedDamage)
+				HelpfulModule.DamageDealer(defenderChar, MultipliedDamage)
 				damageAlreadydealt = true
 			end
 		end
@@ -157,7 +121,7 @@ function PassiveManger.M1LandedPassive(attackerObj, defenderObj, damage, STAT_PO
 					if Karma <= 0 then
 						break
 					end
-					DamageDealer(defenderChar, dotDamage)
+					HelpfulModule.DamageDealer(defenderChar, dotDamage)
 					totalDamage += dotDamage
 
 					Karma = math.max(0, Karma - (karmaDecayRate * tickRate))
@@ -215,7 +179,31 @@ end
 function PassiveManger.DefensivePassive(attackerObj, defenderObj, damage) -- This refers to when an object blocks an attack
 end
 
-function PassiveManger.DodgeLanded(attackerObj, defenderObj) -- As the name impled this is when an object succesfully dodged something
+function PassiveManger.DodgeLanded(dodgerChar: Model?, attackerChar: Model?)
+	-- A successful dodge mints momentum exactly like a parry/block: tagging
+	-- is the only writer of FightingMomentum. Chars (not objects) because the
+	-- call site holds chars; the players-only gate lives in TagCombat itself.
+	if not dodgerChar or not attackerChar then
+		return
+	end
+	if not dodgerChar.Parent or not attackerChar.Parent then
+		return
+	end
+	CombatTagService.TagCombat(dodgerChar, attackerChar)
+end
+
+-- Punish-mark read contract (pass §3): PostDodgeSwing is "Spot" | "Manual" |
+-- nil, copied at swing start from the banked PostDodgeMark (whiff wastes it)
+-- and cleared in CombatHelper.cleanupSwing. Talent procs read it here.
+function PassiveManger.GetPostDodgeSwing(char)
+	if not char then
+		return nil
+	end
+	local swing = char:GetAttribute("PostDodgeSwing")
+	if swing == "Spot" or swing == "Manual" then
+		return swing
+	end
+	return nil
 end
 
 function PassiveManger.BackStabPassive(attackerObj, defenderObj, damage) -- This refers to when an object lands a backstab attack

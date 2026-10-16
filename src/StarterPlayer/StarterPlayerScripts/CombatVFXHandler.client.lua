@@ -88,6 +88,12 @@ Events.VFX.OnClientEvent:Connect(function(action,...)
 		CombatEffectsModule.EmitEffect(effect, cframe)
 	end
 
+	if action == "Windup" then
+		local char, weaponTarget = ... 
+		CombatEffectsModule.WindupVFX(char, weaponTarget)
+		
+	end
+
 	
 	
 end)

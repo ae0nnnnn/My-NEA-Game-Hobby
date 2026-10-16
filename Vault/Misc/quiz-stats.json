@@ -1,0 +1,168 @@
+{
+  "totalQuizzed": 110,
+  "correct": 96,
+  "wrong": 14,
+  "streak": 4,
+  "areas": {
+    "luau_types": {
+      "covered": 18,
+      "wrong": 5
+    },
+    "config": {
+      "covered": 12,
+      "wrong": 0
+    },
+    "codebase": {
+      "covered": 80,
+      "wrong": 9
+    }
+  },
+  "history": [
+    {
+      "date": "2026-10-13",
+      "topic": "dialogue trust boundary validate before lock",
+      "score": "1/1",
+      "weak": [
+        "none"
+      ]
+    },
+    {
+      "date": "2026-10-13",
+      "topic": "hitservice dodge revert - attacker combo intended",
+      "score": "0/0",
+      "weak": [
+        "none"
+      ]
+    },
+    {
+      "date": "2026-10-13",
+      "topic": "blockmodule defender weapon ownership",
+      "score": "1/1",
+      "weak": [
+        "none"
+      ]
+    },
+    {
+      "date": "2026-10-10",
+      "topic": "game-audit",
+      "score": "4/4",
+      "weak": [
+        "none"
+      ]
+    },
+    {
+      "date": "2026-10-10",
+      "topic": "dodge-evasive",
+      "score": "4/5",
+      "weak": [
+        "flag-sites"
+      ]
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "roimport-bridge-dualstack",
+      "score": "2/2",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "mf-decay-correction",
+      "score": "2/2",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "dodge-momentum-m1-regain",
+      "score": "4/4",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "parry-demons-defensivereact",
+      "score": "4/4",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "proxy-collision-warn-removal",
+      "score": "3/3",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "windup-casing-fix",
+      "score": "3/3",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "reset-yield-dialogue-lock",
+      "score": "4/4",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "statesviewer-cast-armour-gaps",
+      "score": "4/4",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "hypr-parry-cam-shake",
+      "score": "4/4",
+      "weak": []
+    },
+    {
+      "date": "2026-10-07",
+      "topic": "windup marker param + Attachment VFX",
+      "score": "2/3",
+      "weak": [
+        "cancel-attack marker race"
+      ]
+    },
+    {
+      "date": "2026-10-03",
+      "topic": "skills-bars-respawn",
+      "score": "2/2",
+      "weak": []
+    },
+    {
+      "date": "2026-10-03",
+      "topic": "reset-on-spawn-fix",
+      "score": "1/1",
+      "weak": []
+    },
+    {
+      "date": "2026-10-03",
+      "topic": "spawn-bag-kit-retake4",
+      "score": "1/1",
+      "weak": []
+    },
+    {
+      "date": "2026-10-03",
+      "topic": "spawn-bag-kit-retake3",
+      "score": "0/1",
+      "weak": [
+        "slashstorm-reconcile"
+      ]
+    },
+    {
+      "date": "2026-10-03",
+      "topic": "spawn-bag-kit-retake2",
+      "score": "1/2",
+      "weak": [
+        "slashstorm-reconcile"
+      ]
+    }
+  ],
+  "improvement": [
+    "AutoRotate gating",
+    "retained-direction",
+    "stunhandler-guard-placement",
+    "bag-respawn-cause",
+    "slashstorm-reconcile",
+    "cancel-attack marker race",
+    "flag-sites",
+    "none"
+  ]
+}

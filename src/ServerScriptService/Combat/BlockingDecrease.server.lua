@@ -6,6 +6,7 @@ local Timer = require(RS.Modules.Packages.Timer)
 local StatusEffectsModule = require(SS.Modules.StatusEffectsModule)
 local CombatData = require(SS.Modules.Combat.Data.CombatData)
 local PLRModule = require(SS.Modules.Objects.plr)
+local CombatTagService = require(SS.Modules.Combat.CombatTagService)
 
 local Events = RS.Events
 local UI_Update:RemoteEvent = Events.UI_Update
@@ -47,6 +48,10 @@ local connectionRunning_MF = {}
 
 --[[ Functions ]]
 --
+-- Forward declaration: SetupCharacter (below) kicks off mana regen, but the
+-- full definition lives further down next to the other regen loops.
+local SetupManaRegen
+
 local function WaitForAttributes(char, attributeList, timeout)
     timeout = timeout or 5
     local start = os.clock()
@@ -108,17 +113,25 @@ local function onBlockingChanged(char)
     end
 end
 
-local function CheckForStatus(char)
+-- Stamina-regen gate (renamed: the old CheckForStatus name collided with
+-- Helpful.CheckForStatus and meant something different).
+local function ShouldBlockStamRegen(char)
     if not char or not char.Parent then
         return true
     end
 
-    local Swing = char:GetAttribute("Swing")
+    -- Held skills freeze regen: no stalling or double-dipping mid-cast.
+    if char:GetAttribute("Casting") then
+        return true
+    end
+
     local Dodging = char:GetAttribute("Dodging")
     local IsEXSprinting = char:GetAttribute("IsEXSprinting")
 
-    -- Only hard actions block regen now: swing, dodge, EX sprint. Sprinting and Blocking do NOT block (user asked - was annoying)
-    if Swing or Dodging or IsEXSprinting then
+    -- Delay-on-spend: spends restart StopTime_Stam at the source (ManageStamina).
+    -- Only committed movers hard-block ticks: dodge/dive stance + EX sprint.
+    -- Swing/climb merely delay via their spend; Sprinting and Blocking do NOT block.
+    if Dodging or IsEXSprinting then
         char:SetAttribute("StopTime_Stam", os.clock())
         return true
     end
@@ -151,10 +164,11 @@ local function StartStaminaRegen(char)
         while char.Parent and char:GetAttribute("Stamina") < char:GetAttribute("MaxStamina") do
             task.wait(0.5)
 
-            local stopped = CheckForStatus(char)
+            local stopped = ShouldBlockStamRegen(char)
             local lastStop = char:GetAttribute("StopTime_Stam") or os.clock()
+            local sinceStop = os.clock() - lastStop
 
-            if not stopped and os.clock() - lastStop >= CONFIG.STAMINA.BASE_REGEN_TIME then
+            if not stopped and sinceStop >= CONFIG.STAMINA.BASE_REGEN_TIME then
                 local currentStam = char:GetAttribute("Stamina")
                 local maxStam = char:GetAttribute("MaxStamina")
                 local regenAmount = math.ceil(maxStam * (CONFIG.STAMINA.BASE_REGEN_PERCENT / 100))
@@ -192,8 +206,11 @@ local function StartMFDecay(char)
             task.wait(0.5)
 
             local lastStop = char:GetAttribute("StopTime_MF") or os.clock()
+            local sinceStop = os.clock() - lastStop
+            local casting = char:GetAttribute("Casting")
 
-            if os.clock() - lastStop >= CONFIG.MF.BASE_DECAY_TIME then
+            -- Held skills freeze decay: fatigue can't drain mid-cast.
+            if not casting and sinceStop >= CONFIG.MF.BASE_DECAY_TIME then
                 local currentMF = char:GetAttribute("MF") or 0
                 local maxMF = char:GetAttribute("MaxMF") or 1
                 local decayAmount = math.ceil(maxMF * (CONFIG.MF.BASE_DECAY_PERCENT / 100))
@@ -206,20 +223,56 @@ local function StartMFDecay(char)
     end)
 end
 
+-- NPC fallback: STAT_POINTS carry no fatigue info yet. The fresh-spawn path
+-- in npc.lua stamps this at birth; this covers dummy/test models with
+-- pre-existing Brains that skipped it.
+local NPC_BASE_MAX_MF = 100
+
 local function SetupCharacter(char)
     if not char then
         return
     end
-    
-    local ok = WaitForAttributes(char, { "Stamina", "MaxStamina" }, 6)
+
+    -- Combat tags are owned by CombatTagService (players-only single-timer
+    -- takeover model). Track() no-ops for NPCs; called pre-split is fine.
+    CombatTagService.Track(char)
+
+    -- NPC ignore path: no player owns this character, so Stamina/Mana pools
+    -- are meaningless (Helpful spend fns already no-op for non-players).
+    -- Skip their waits and loops entirely -- MF decay only.
+    if game.Players:GetPlayerFromCharacter(char) == nil then
+        if char:GetAttribute("MaxMF") == nil then
+            char:SetAttribute("MaxMF", NPC_BASE_MAX_MF)
+        end
+        if char:GetAttribute("MF") == nil then
+            char:SetAttribute("MF", 0)
+        end
+        if not char:GetAttribute("StopTime_MF") then
+            char:SetAttribute("StopTime_MF", os.clock())
+        end
+        char:GetAttributeChangedSignal("MF"):Connect(function()
+            StartMFDecay(char)
+        end)
+        StartMFDecay(char)
+        return
+    end
+
+    local ok = WaitForAttributes(char, { "Stamina", "MaxStamina", "Mana", "MaxMana" }, 6)
     if not ok then
         return
     end
 
     char:SetAttribute("StopTime_Stam", os.clock())
+    if not char:GetAttribute("StopTime_Mana") then
+        char:SetAttribute("StopTime_Mana", os.clock())
+    end
 
     char:GetAttributeChangedSignal("Stamina"):Connect(function()
         StartStaminaRegen(char)
+    end)
+
+    char:GetAttributeChangedSignal("Mana"):Connect(function()
+        SetupManaRegen(char)
     end)
 
     char:GetAttributeChangedSignal("Sprinting"):Connect(function()
@@ -235,9 +288,59 @@ local function SetupCharacter(char)
     end)
 
     StartStaminaRegen(char)
+    SetupManaRegen(char)
 end
 
-local function SetupManaRegen(char)
+-- Mana regen: delay-on-spend mirror of stamina, but nothing hard-blocks
+-- ticks -- casts only restart StopTime_Mana via ManageCosts. InCombat picks
+-- the slow rate, out of combat the fast one (CONFIG.MANA).
+function SetupManaRegen(char)
+    if connectionRunning_Mana[char] then
+        return
+    end
+    if not char or not char.Parent then
+        return
+    end
+
+    local mana = char:GetAttribute("Mana")
+    local maxMana = char:GetAttribute("MaxMana")
+    if mana == nil or maxMana == nil then
+        return
+    end
+    if mana >= maxMana then
+        return
+    end
+
+    connectionRunning_Mana[char] = true
+
+    if not char:GetAttribute("StopTime_Mana") then
+        char:SetAttribute("StopTime_Mana", os.clock())
+    end
+
+    task.spawn(function()
+        while char.Parent and (char:GetAttribute("Mana") or 0) < (char:GetAttribute("MaxMana") or 0) do
+            task.wait(0.5)
+
+            local lastStop = char:GetAttribute("StopTime_Mana") or os.clock()
+            local inCombat = char:GetAttribute("InCombat") == true
+            local waitTime = if inCombat then CONFIG.MANA.COMBAT_REGEN_TIME else CONFIG.MANA.BASE_REGEN_TIME
+            local pct = if inCombat then CONFIG.MANA.COMBAT_REGEN_PERCENT else CONFIG.MANA.BASE_REGEN_PERCENT
+            local sinceStop = os.clock() - lastStop
+            local casting = char:GetAttribute("Casting")
+
+            -- Held skills freeze regen: no stalling or double-dipping mid-cast.
+            if not casting and sinceStop >= waitTime then
+                local currentMana = char:GetAttribute("Mana") or 0
+                local maxM = char:GetAttribute("MaxMana") or 0
+                local regenAmount = math.ceil(maxM * (pct / 100))
+
+                char:SetAttribute("Mana", math.min(currentMana + regenAmount, maxM))
+                char:SetAttribute("StopTime_Mana", os.clock())
+            end
+        end
+
+        connectionRunning_Mana[char] = nil
+    end)
 end
 
 StatusEffectsModule.Signal:Connect(function(char, npc, action, effectName)

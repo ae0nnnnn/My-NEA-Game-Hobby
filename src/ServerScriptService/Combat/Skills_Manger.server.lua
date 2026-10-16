@@ -3,6 +3,7 @@ local SS = game:GetService("ServerStorage")
 
 local SSModules = SS.Modules
 local HelpfullModule = require(SSModules.Other.Helpful)
+local ServerCombatModule = require(SSModules.CombatModule)
 local SkillInfo = require(SSModules.Dictionaries.SkillInfo)
 local IntentService = require(SSModules.Combat.IntentService)
 local plrModule = require(SSModules.Objects.plr)
@@ -61,6 +62,24 @@ MoveEvent.OnServerEvent:Connect(function(plr, action)
 	if HelpfullModule.CheckForAttributes(char, true, true, true, nil, true, true, true, nil, true) then
 		warn("CheckForAttributes blocked the move")
 		return
+	end
+
+	-- Punish-cancel (skills): an accepted skill kills leftover parry flavor
+	-- just like an M1 does — ParryLanded track + parry slow must not outlive
+	-- the punish. Guards ran first so a refused skill keeps its window.
+	do
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			pcall(function()
+				ServerCombatModule.stopAnims(hum)
+			end)
+		end
+		local ok, parryMod = pcall(require, SSModules.Parrying)
+		if ok and parryMod and parryMod.ClearParryState then
+			pcall(function()
+				parryMod.ClearParryState(char, nil)
+			end)
+		end
 	end
 
 	local slot = SlotMap[action]

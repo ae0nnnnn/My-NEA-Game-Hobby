@@ -23,12 +23,11 @@ function Prox.WrapTable(self, tbl, path)
             local old = raw[key]
             local fullPath = path and (path .. "." .. tostring(key)) or tostring(key)
 
-            -- collision check: warn if this key name is already used elsewhere
-            local existingPath = self._attributePaths[key]
-            if existingPath and existingPath ~= fullPath then
-                warn(("[Movement] Attribute name collision on '%s' (%s vs %s) - GetAttributeChangedSignal('%s') will fire for BOTH.")
-                    :format(key, existingPath, fullPath, key))
-            end
+            -- No collision warning by design: leaf keys like `Stop` repeat
+            -- under every state path (Active.Dodge.Stop, Active.Wallrun.Stop,
+            -- ...). Those closures are invoked directly, never via a bare-key
+            -- GetAttributeChangedSignal("Stop") subscription (the sole proxy
+            -- subscriber is "Momentum"), so the overlap is harmless.
             self._attributePaths[key] = fullPath
 
             if IsPlainTable(value) and not IsPlainTable(old) then

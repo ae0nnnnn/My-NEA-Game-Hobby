@@ -12,7 +12,11 @@ local NPC_Info = require(SSModules.Dictionaries.NPC_Info)
 local ThreatTable = require(SSModules.AI.ThreatTable)
 local StateMachine = require(SSModules.AI.StateMachine)
 local IntentService = require(SSModules.Combat.IntentService)
+local DefensiveReactMod = require(SSModules.Combat.DefensiveReact)
 local SimplePath = require(RS.SimplePath)
+
+-- Debug prints (spawn lookup etc.): flip true when tracing a brain live.
+local DEBUG = false
 
 local char = script.Parent
 local HRP: BasePart = char.HumanoidRootPart
@@ -49,20 +53,16 @@ local Object = {
 	AggroRange = 0,
 	AttackRange = 0,
 	ReactionTime = 0,
-	LowHealthThreshold = 0,
-	RetreatDuration = 0,
 	BlockChance = 0,
-	ParryChance = 0,
 	StaminaCost = 0,
-	HyprParryChance = 0,
 	DodgeChance = 0,
+	WhiffBase = 0.16,
+	parryStamps = {},
 	lastDefenseCheck = 0,
 	nextAttackTime = 0,
-	retreatUntil = 0,
 	timeSinceNoTarget = 0,
 	feintsSeen = 0,
 	lastFeintTick = 0,
-	baitedUntil = 0,
 }
 
 export type OBJ = typeof(Object)
@@ -72,18 +72,17 @@ export type OBJ = typeof(Object)
 local function InitAI(Object, npcName)
 	local stats = NPC_Info.getStats(npcName)
 	local aiParams = NPC_Info.getAIParams(stats.Difficulty)
-	print("Looking up NPC:", char.Name, "stats:", NPC_Info.getStats(char.Name))
+	if DEBUG then
+		print("Looking up NPC:", char.Name, "stats:", NPC_Info.getStats(char.Name))
+	end
 
 	Object.AggroRange = aiParams.AggroRange
 	Object.AttackRange = aiParams.AttackRange
 	Object.ReactionTime = aiParams.ReactionTime
-	Object.LowHealthThreshold = aiParams.LowHealthThreshold
-	Object.RetreatDuration = aiParams.RetreatDuration
 	Object.BlockChance = aiParams.BlockChance
-	Object.ParryChance = aiParams.ParryChance
 	Object.StaminaCost = aiParams.StaminaCost
-	Object.HyprParryChance = aiParams.HyprParryChance
 	Object.DodgeChance = aiParams.DodgeChance
+	Object.WhiffBase = aiParams.WhiffBase or 0.16
 
 	ThreatTable.Init(Object)
 	npc.AIObject = Object
@@ -107,6 +106,20 @@ local function isAlive(char: Model): boolean
 		or false
 end
 
+-- Chase drives movement via Humanoid:MoveTo/SimplePath; entering Combat or Idle
+-- must cancel it, otherwise the humanoid drifts to a stale waypoint while
+-- swinging (Chase->Combat->overshoot->Chase perpetual motion).
+local function halt(obj: OBJ)
+	pcall(function()
+		if obj.path then
+			obj.path:Stop()
+		end
+	end)
+	pcall(function()
+		obj.human:MoveTo(HRP.Position)
+	end)
+end
+
 local function getNearestPlayerWithin(range: number): Model?
 	local nearest, best = nil, math.huge
 	for _, plr in ipairs(game:GetService("Players"):GetPlayers()) do
@@ -127,83 +140,46 @@ local function DefensiveReact(obj: OBJ): string?
 	if obj.feintsSeen > 0 and now - (obj.lastFeintTick or 0) > 5 then
 		obj.feintsSeen = 0
 	end
-	local effectiveParry = obj.ParryChance
-	if now < (obj.baitedUntil or 0) then
-		effectiveParry *= 0.5
+	-- Adapter into the shared dice: chances are static per brain (InitAI),
+	-- bait fields sync per call (the Feint paths own the counters). Stamps
+	-- are a SHARED reference (obj.parryStamps) — a fresh table per roll
+	-- would amnesia the fatigue the inversion relies on.
+	local function makeReactor(): DefensiveReactMod.Reactor
+		obj.parryStamps = obj.parryStamps or {}
+		return {
+			Npc = obj.npc,
+			Chances = {
+				Block = obj.BlockChance,
+				Dodge = obj.DodgeChance,
+				WhiffBase = obj.WhiffBase or 0.16,
+			},
+			FeintsSeen = obj.feintsSeen or 0,
+			LastFeintTick = obj.lastFeintTick or 0,
+			ParryStamps = obj.parryStamps,
+		}
 	end
 	local function tryIntent(char: Model): string?
 		local intent = IntentService.GetIntent(char, nil)
 		if intent == "Feint" then
 			obj.feintsSeen = (obj.feintsSeen or 0) + 1
 			obj.lastFeintTick = now
-			obj.baitedUntil = now + 2
 			return "Baited"
 		end
-		local blockingNpcCharacter = obj.npc and obj.npc.Character or nil
-		local isCurrentlyBlocking = blockingNpcCharacter and blockingNpcCharacter:GetAttribute("IsBlocking") == true
 		if intent == "Swing" then
-			if math.random() < effectiveParry then
-				local npcChar = obj.npc and obj.npc.Character or nil
-				if npcChar and (npcChar:GetAttribute("Attacking") or npcChar:GetAttribute("Swing")) then
-					pcall(function() obj.npc:CancelAttack() end)
-					if npcChar:GetAttribute("Attacking") or npcChar:GetAttribute("Swing") then
-						return nil
-					end
-				end
-				if isCurrentlyBlocking then
-					pcall(function()
-						obj.npc:Unblock()
-					end)
-				end
-				pcall(function()
-					obj.npc:Parry()
-				end)
-				if blockingNpcCharacter and (blockingNpcCharacter:GetAttribute("Parrying") or blockingNpcCharacter:GetAttribute("HyprParry")) then
-					return "Parry"
-				end
-				return nil
-			elseif math.random() < obj.BlockChance then
-				pcall(function() obj.npc:Block() end)
+			local result = DefensiveReactMod.Evaluate(char, intent, makeReactor())
+			if result == "Block" then
 				-- auto-unblock after 0.8s so he doesn't stay frozen blocking forever (shutdown fix)
 				task.delay(0.8, function()
 					if obj.npc and obj.npc.Character and obj.npc.Character:GetAttribute("IsBlocking") then
 						pcall(function() obj.npc:Unblock() end)
 					end
 				end)
-				return "Block"
-			elseif math.random() < obj.DodgeChance then
-				if isCurrentlyBlocking then
-					pcall(function()
-						obj.npc:Unblock()
-					end)
-				end
-				pcall(function()
-					obj.npc:Dodge()
-				end)
-				return "Dodge"
 			end
+			return result
 		elseif intent and intent ~= "None" and intent ~= "Swing" then
-			local npcChar2 = obj.npc and obj.npc.Character or nil
-			if npcChar2 and (npcChar2:GetAttribute("Attacking") or npcChar2:GetAttribute("Swing")) then
-				pcall(function() obj.npc:CancelAttack() end)
-				if npcChar2:GetAttribute("Attacking") or npcChar2:GetAttribute("Swing") then
-					return nil
-				end
-			end
-			if math.random() < (obj.HyprParryChance or 0) or math.random() < effectiveParry then
-				if isCurrentlyBlocking then
-					pcall(function()
-						obj.npc:Unblock()
-					end)
-				end
-				pcall(function()
-					obj.npc:Parry()
-				end)
-				if blockingNpcCharacter and (blockingNpcCharacter:GetAttribute("Parrying") or blockingNpcCharacter:GetAttribute("HyprParry")) then
-					return "Parry"
-				end
-				return nil
-			end
+			-- Shared dice reads the skill entry (CanParry/CanHyprParry/HitType);
+			-- Multi skills arm the 0.4s re-roll loop internally.
+			return DefensiveReactMod.React(char, makeReactor())
 		end
 		return nil
 	end
@@ -239,12 +215,14 @@ local States = {
 	Idle = {
 		Enter = function(obj)
 			obj.timeSinceNoTarget = 0
+			halt(obj)
 			if obj.npc then
 				obj.npc:Idle()
 			end
 		end,
 		Update = function(obj, delaT)
-			-- threat first, fallback to proximity
+			-- threat first, fallback to proximity (drop dead entries so aggro can't stick to corpses)
+			ThreatTable.ClearDead(obj)
 			local t = ThreatTable.GetTopThreat(obj)
 			if not t or not isAlive(t) then
 				t = getNearestPlayerWithin(obj.AggroRange)
@@ -270,6 +248,7 @@ local States = {
 			-- event-driven: don't poll here, subscription handles it with 0.2215 delay
 			local target = obj.Target
 			if not target or not isAlive(target) then
+				ThreatTable.ClearDead(obj)
 				target = ThreatTable.GetTopThreat(obj) or getNearestPlayerWithin(obj.AggroRange)
 				obj.Target = target
 			end
@@ -431,7 +410,10 @@ local States = {
 	},
 	Combat = {
 		Enter = function(obj)
-			obj.nextAttackTime = 0
+			-- First swing respects human delay too: instant punishes made
+			-- 0.35s parry stuns uncontestable (NPC converted in ~0.15s).
+			obj.nextAttackTime = os.clock() + (obj.ReactionTime or 0.2)
+			halt(obj)
 		end,
 		Update = function(obj, delaT)
 			-- event-driven: subscription handles defensive reacts with 0.2215 human delay
@@ -480,7 +462,18 @@ local States = {
 				end
 			end
 
-			-- hotfix A: only suppress while waiting 0.2215 to decide
+			-- revenge fast-path: CanRevenge rots in 1.2s, don't wait for cadence
+		do
+			local rnpc = obj.npc
+			local rchar = rnpc and rnpc.Character or nil
+			if rchar and rchar:GetAttribute("CanRevenge") == true and not rchar:GetAttribute("IsTransforming") then
+				pcall(function()
+					rnpc:Attack()
+				end)
+				return nil
+			end
+		end
+		-- hotfix A: only suppress while waiting 0.2215 to decide
 			if Object._pendingReact or (Object._sm and (Object._sm.Current == "Baited" or Object._sm.Current == "Parrying")) then return nil end
 			do
 				local c = obj.npc and obj.npc.Character or nil
@@ -488,13 +481,17 @@ local States = {
 					return nil
 				end
 			end
-			-- low health -> retreat (Boss would skip, SmallFry doesn't)
-			if obj.human and obj.human.Health / obj.human.MaxHealth < obj.LowHealthThreshold then
-				return "Retreat"
-			end
+			-- low health: stand and fight (Retreat removed — no chasing fleeing NPCs)
 			local dist = (target.HumanoidRootPart.Position - HRP.Position).Magnitude
 			if dist > obj.AttackRange * 1.2 then
 				return "Chase"
+			end
+			-- step-in: walk into range instead of air-swinging
+			if dist > obj.AttackRange * 0.9 then
+				pcall(function()
+					obj.human:MoveTo(target.HumanoidRootPart.Position)
+				end)
+				return nil
 			end
 			-- attack cadence
 			local now = os.clock()
@@ -505,25 +502,6 @@ local States = {
 					end)
 				end
 				obj.nextAttackTime = now + obj.ReactionTime
-			end
-			return nil
-		end,
-		Exit = function(obj) end,
-	},
-	Retreat = {
-		Enter = function(obj)
-			obj.retreatUntil = os.clock() + obj.RetreatDuration
-			if HRP and obj.Target and obj.Target:FindFirstChild("HumanoidRootPart") then
-				local away = (HRP.Position - obj.Target.HumanoidRootPart.Position).Unit * 16
-				local dest = HRP.Position + Vector3.new(away.X, 0, away.Z)
-				pcall(function()
-					obj.human:MoveTo(dest)
-				end)
-			end
-		end,
-		Update = function(obj, delaT)
-			if os.clock() >= (obj.retreatUntil or 0) then
-				return "Chase"
 			end
 			return nil
 		end,
@@ -569,7 +547,11 @@ Object._sm = sm -- expose for event-driven transitions
 local intentConn: RBXScriptConnection? = nil
 Object._pendingReact = false
 local lastBaitedAt = 0
-intentConn = IntentService.IntentChanged.Event:Connect(function(changedChar: Model, intent: string)
+-- Latest-intent-wins queue: rushdown strings must ALL reach the dice or
+-- fatigue never accumulates. An intent arriving mid-delay overwrites the
+-- single queued slot; the delay tail drains it (drops if older than 1s).
+Object._queued = nil
+local function processIntent(changedChar: Model, intent: string)
 	if changedChar == char then return end -- don't react to own Swing/Parry/Block
 	if not Players:GetPlayerFromCharacter(changedChar) then return end -- only react to players for now
 	if not char.Parent or Humanoid.Health <= 0 then
@@ -578,9 +560,6 @@ intentConn = IntentService.IntentChanged.Event:Connect(function(changedChar: Mod
 	if sm.Current == "Parrying" or sm.Current == "Baited" then
 		return
 	end -- don't stack while reacting
-	if Object._pendingReact then
-		return
-	end
 	-- target-aware filter: only react to intents from relevant attackers within 30
 	local isRelevant = false
 	local t = Object.Target
@@ -599,7 +578,7 @@ intentConn = IntentService.IntentChanged.Event:Connect(function(changedChar: Mod
 	if not isRelevant then
 		return
 	end
-	if intent ~= "Swing" and intent ~= "Feint" and intent ~= "Block" and intent ~= "Parry" then
+	if intent ~= "Swing" and intent ~= "Feint" and intent ~= "Block" and intent ~= "Parry" and intent ~= "RevengeCounter" then
 		-- also allow skill names: check SkillInfo
 		local ok, skillInfoMod = pcall(require, SS.Modules.Dictionaries.SkillInfo)
 		if ok and skillInfoMod and skillInfoMod.getSkill then
@@ -637,7 +616,6 @@ intentConn = IntentService.IntentChanged.Event:Connect(function(changedChar: Mod
 		if cur == "Feint" then
 			Object.feintsSeen = (Object.feintsSeen or 0) + 1
 			Object.lastFeintTick = os.clock()
-			Object.baitedUntil = os.clock() + 2
 			lastBaitedAt = os.clock()
 			react = "Baited"
 		else
@@ -652,7 +630,21 @@ intentConn = IntentService.IntentChanged.Event:Connect(function(changedChar: Mod
 			-- Block/Dodge don't need a dedicated state; they already set IsBlocking/Dodging via DefensiveReact
 			-- keep in current state, just don't transition (avoids shutdown from permanent IsBlocking)
 		end
+		-- drain one queued intent max (latest wins, already overwritten at queue time)
+		local q = Object._queued
+		Object._queued = nil
+		if q and q[1] and q[1].Parent and os.clock() - q[3] < 1.0 then
+			processIntent(q[1], q[2])
+		end
 	end)
+end
+intentConn = IntentService.IntentChanged.Event:Connect(function(changedChar: Model, intent: string)
+	if changedChar == char then return end
+	if Object._pendingReact then
+		Object._queued = { changedChar, intent, os.clock() }
+		return
+	end
+	processIntent(changedChar, intent)
 end)
 Object._intentConn = intentConn
 

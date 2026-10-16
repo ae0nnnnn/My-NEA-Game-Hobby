@@ -17,6 +17,7 @@ local SkillData = {
 	["Level"] = 1,
 }
 
+
 local SettingsData = {
 	["Something"] = {} 
 }
@@ -81,14 +82,7 @@ local Template = {
 
 		--- Combat information
 		Element = "...",
-			Skills = {
-			{
-				Name = "SlashStorm",
-				Location = 3,
-				Modifiers = nil,
-				Level = 1,
-			},
-		} :: { SkillData },
+			Skills = {} :: { SkillData },
 		Talents = {} :: { string },
 		Classes = {}, --> might soon add class data type but after i have resolved how i am going to store it 
 		PowerLevel = "Squire",
@@ -105,7 +99,7 @@ local Template = {
 
 		Skill_Slots = {
 			Combat = {
-				Slot1 = nil :: string?, --- now refrences by name to the skills table
+				Slot1 = nil :: string?,
 				Slot2 = nil :: string?,
 				Slot3 = nil :: string?,
 				Slot4 = nil :: string?,

@@ -19,6 +19,7 @@ local CombatHelper = require(SSModules.Combat.CombatHelper)
 local ModeModule = require(SSModules.Combat.Mode_Module)
 local ParryModule = require(SSModules.Parrying)
 local SkillMasterController = require(SSModules.Combat.SkillMasterController)
+local CooldownManager = require(SSModules.Combat.CooldownManager)
 
 -- ServerTypes.PLR is the exported `PLRData & PLRMethods` type (see ServerTypes.lua).
 -- Aliased locally so every annotation below reads cleanly.
@@ -201,6 +202,7 @@ local function SetupStates(plr: PLR)
 	char:SetAttribute("Blocking", 0)
 	char:SetAttribute("Karma", 0)
 	char:SetAttribute(StatFormulas.STAT_MULT_ATTRIBUTE, 1)
+	helpfullModule.EnsureCombatStates(char)
 end
 
 local playertoPLR: { [Player]: PLR } = {}
@@ -213,6 +215,7 @@ function plr.new(Player: Player, Slot: string): PLR
 			Highlight = nil,
 			Player = Player,
 			Data = nil,
+			Party = nil,
 			FirstName = "",
 			LastName = "",
 			Character = Player.Character,
@@ -345,6 +348,7 @@ function plr.Cleanup(self: PLR)
 	ModeModule.CleanupForPlayer(Identifier)
 	ParryModule.CleanupForPlayer(Identifier)
 	SkillMasterController.CleanupForPlayer(Identifier)
+	CooldownManager.ClearForPlayer(Identifier)
 	playertoPLR[self.Player] = nil
 end
 

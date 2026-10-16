@@ -228,11 +228,11 @@ function module.triggerEffects(parentObject, char, customOffset)
 	return EffectPart
 end
 
-function module.AfterImage(char, anim, type)
+function module.AfterImage(char, anim, type, overrideCF)
 	if type == nil then
 		local clone = RS.Effects.AfterImage:Clone()
 		clone.Parent = workspace.VFX
-		clone.HumanoidRootPart.CFrame = char.HumanoidRootPart.CFrame
+		clone.HumanoidRootPart.CFrame = overrideCF or char.HumanoidRootPart.CFrame
 
 		task.delay(0.09, function()
 			local humanoid = clone:FindFirstChildOfClass("Humanoid")
@@ -733,6 +733,47 @@ function module.StopTrails(char: Model)
 	if stop then
 		ActiveTrails[char] = nil
 		stop()
+	end
+end
+
+
+function module.WindupVFX(char: Model, weaponTarget: string?)
+	if not char then return end
+	if not weaponTarget or weaponTarget == "" then
+		warn("[WindupVFX] missing weaponTarget")
+		return
+	end
+	-- Recursive: paired weapons nest SecondWeapon inside Weapon[currentWeapon],
+	-- so neither blade is a direct child of the character.
+	local weaponModel = char:FindFirstChild(weaponTarget, true)
+	if not weaponModel then
+		warn(string.format("[WindupVFX] weapon %q not found under %s", tostring(weaponTarget), char:GetFullName()))
+		return
+	end
+	local template = RS.Effects.Combat:FindFirstChild("WindupFX")
+	if not template then
+		warn("[WindupVFX] RS.Effects.Combat.WindupFX missing")
+		return
+	end
+	local bladeTip = weaponModel:FindFirstChild("BladeTip", true)
+	if not bladeTip or not bladeTip:IsA("Attachment") then
+		warn(string.format("[WindupVFX] BladeTip missing under %s", weaponModel:GetFullName()))
+		return
+	end
+	-- Template is an Attachment (not a BasePart), so EmitEffect's
+	-- workspace.VFX + .CFrame path can't host it. Clone the emitters into the
+	-- live BladeTip instead: they track the moving blade and need no proxy part.
+	for _, emitter in ipairs(template:GetDescendants()) do
+		if emitter:IsA("ParticleEmitter") then
+			local clone = emitter:Clone() :: ParticleEmitter
+			clone.Parent = bladeTip
+			local count = clone:GetAttribute("EmitCount")
+			if typeof(count) ~= "number" then
+				count = 1
+			end
+			clone:Emit(count)
+			Debris:AddItem(clone, 3)
+		end
 	end
 end
 
