@@ -44,6 +44,7 @@ end
 
 
 local MDBar = StatusBars.Frame.MFBar.Mental_Fill
+local ManaBar = StatusBars.Frame.ManaBar.Mana_Fill
 
 local UIFolder = RS.UI.StatusBar
 
@@ -71,6 +72,8 @@ local CONFIG = {
         SpeedForMaxLag = 45,  -- horizontal studs/s that maxes the lag (ExSprint)
         MaxLagDistance = 8,   -- hard cap, studs behind the target offset
     },
+
+    FIGHT_RED = Color3.fromRGB(255, 60, 60)
 
 }
 
@@ -131,21 +134,24 @@ char:GetAttributeChangedSignal("MF"):Connect(function()
     )
 end)
 
+char:GetAttributeChangedSignal("Mana"):Connect(function()
+  ManaBar:TweenSize(
+    UDim2.new(1,0,char:GetAttribute("Mana")/char:GetAttribute("MaxMana"),0),
+     "Out", 
+     "Quint", 
+     1, 
+     true
+    )
+end)
+
+
 
 
 obj:GetAttributeChangedSignal("Momentum"):Connect(function(newMomentum)
     UI_Grad.Offset = Vector2.new(0, 1 - (newMomentum / obj.Flow.MaxMomentum))
 end)
 
--- Fighting Momentum (§4): tween the momentum bar red while active.
--- TweenService can't tween ColorSequence, so the mix is eased by hand in the
--- existing RenderStepped loop below (same exponential-damp style as the lag
--- trail). Keypoints are preserved; each stop lerps toward fighting red.
-local FIGHT_RED = Color3.fromRGB(255, 60, 60)
--- The GUI persists across spawns now, so a previous life can leave the
--- gradient tinted red. ColorSequence can't live in attributes, so the
--- untinted base (captured on the very first life, pre-fight) round-trips
--- through a string attribute and is restored every spawn after.
+
 local function seqToString(seq: ColorSequence): string
 	local parts: { string } = {}
 	for _, kp in ipairs(seq.Keypoints) do
@@ -183,7 +189,7 @@ local fightMix, fightGoal = 0, 0
 local function mixedSeq(seq, mix)
     local points = {}
     for i, kp in ipairs(seq.Keypoints) do
-        points[i] = ColorSequenceKeypoint.new(kp.Time, kp.Value:Lerp(FIGHT_RED, mix))
+        points[i] = ColorSequenceKeypoint.new(kp.Time, kp.Value:Lerp(CONFIG.FIGHT_RED, mix))
     end
     return ColorSequence.new(points)
 end

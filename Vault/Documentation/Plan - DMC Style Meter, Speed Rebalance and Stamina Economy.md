@@ -141,3 +141,16 @@ StatesViewer stamps + `StatesViewer.client.lua` (CONFIG on, billboard debug). St
 - Ranks + censored SSS + halve-on-hit (user locked, word for word).
 - UI: Aeon builds frames/image-labels/gradients; code exposes 3 attrs.
 - Quiz + alias sweep + Trove pilot remain queued behind this batch.
+
+## 11. Implementation addendum — 2026-10-18 speed rebalance (shipped)
+
+Section 1's targets landed, with corrections against this doc's stale premises:
+
+- **Walk base is 16, not 18.** The "Walk 16→18" buff was written against the wrong base (22). `Data.lua` now literalizes `WalkSpeed = 16` (was a `StarterPlayer.CharacterWalkSpeed` read that silently drifted). Base-AGL walk is 16; AGL 99 walk is 24 (×1.5), not 27.
+- **AGL curve** is a saturating exponential, `mult(a) = 1 + 0.668·(1 − exp(−0.0155·(a−10)))`: 1.0 @10, **1.5 @99**, 1.652 under mode2 (StatMult ×2.5), hard asymptote 1.668. Replaces the logistic + unbounded linear tail (2.04x @99). `BonusReduction 0.75` is gone; tuning now lives in `CONFIG.AGL.Gain/K`.
+- **mode2 boosts movement** for the first time: `Speed.GetAGL` pipes through `StatFormulas.GetStat`, so StatMult applies to speed like HP/mana/stamina. `StatFormulas` moved to `ReplicatedStorage/Modules/Other/` (Speed.lua is client+server and cannot require ServerStorage); all 7 requires rewired.
+- **Momentum pays the nerf back**: Flow clamp is now `MaxFlowBonus × (BasePayback + MomentumCompensation × (poolScale − 1))` with `BasePayback 1.10`, `MomentumCompensation 0.9`, `MaxMomentumBonus 0.30→0.45`. Base-AGL cap 1.43x, AGL99 ~2.0x, mode2 ~2.2x. EX Sprint dry @99 full chain ≈ 136 (was 119.6).
+- **InCombat mobility debuff (new)**: `Speed.GetMobilityFactor` — ×0.75 while tagged, **×0.45 total** when also IsLow (absolute, not stacked). Lives in the movement/jump getters (walk/sprint/ex/wallrun/crouch/climb/vault/double-jump/wall-jump); dodge burst + attack speed untouched; `FightingMomentumEfficiency` stays 0.5 → combat top speed ≈ 59% of out-of-combat. Flow's heartbeat re-snapshots `TargetSpeed`/`MaxMomentum` on flip, so it lands mid-sprint and the pool is finally live (AGL/StatMult/IsLow/InCombat) — fixing the spawn-snapshot liveness trap. `MobilityFactor` typed in `ClientTypes.MovementObjData.Flow`.
+- **Anti-cheat mirrors**: MovementServer dodge budget now computes the real ceiling (was hardcoded ×1.5 vs MaxFlowBonus 1.3). MovementValidator untouched (FlowUpdate gate bounds FlowBonus only).
+- Known escape hatches (not implemented, by decision): slide velocity hardcoded 75 (`velocity.client.lua`) and dive bypass AGL/flow/clamp entirely.
+- Corrected verify numbers: AGL10 walk 16 / sprint 32; AGL99 walk 24 / sprint 48 / ex 67.5; InCombat −25%: 12/24/36; InCombat+IsLow −55%: 7.2/14.4/21.6.

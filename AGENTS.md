@@ -55,3 +55,86 @@ If no results, run `opencode-rag index`.
 
 - **Proper variable names, always.** No single-letter locals (`c`, `h`, `v`, `e`) and no repeated inline casts — name the thing once with its type (`local rootPart = ... :: BasePart?`) and use the name. Readability is correctness: if the next reader can't tell what it is, it's a bug waiting to happen.
 - **One cast per value.** `x :: Type` at binding time, never `(x :: Type).Field` scattered across lines.
+
+## Naming — the house abbreviations
+
+Use the existing shorthands; do not invent new ones. Full reference:
+`Vault/Documentation/Code Abbreviations and Module Headers.md`.
+
+| Alias | Expands to |
+|---|---|
+| `RS` | `game:GetService("ReplicatedStorage")` |
+| `SS` | `game:GetService("ServerStorage")` |
+| `RSModules` | `RS.Modules` |
+| `SSModules` | `SS.Modules` |
+| `Dictionaries` | `SSModules.Dictionaries` |
+| `Cast` | `RS.Modules.Cast` — **all raycasts go through `Cast.Ray`**, never raw `workspace:Raycast` |
+| `NPCFolder` / `VFXFolder` / `CharactersFolder` | `workspace.NPC` / `workspace.VFX` / `workspace.Characters` |
+| `char` / `hum` / `HRP` / `obj` / `sm` | character Model / Humanoid / HumanoidRootPart / brain blackboard / StateMachine |
+| `ServerTypes` / `ClientTypes` | the type surfaces — **sync `export type ...Methods` here when you add a method to a game object** |
+
+Standard header, server-only module:
+
+```lua
+local ModuleName = {}
+
+local SS = game:GetService("ServerStorage")
+local SSModules = SS.Modules
+
+local ServerTypes = require(SSModules.ServerTypes)
+
+return ModuleName
+```
+
+Standard header, shared module (client + server):
+
+```lua
+local ModuleName = {}
+
+local RS = game:GetService("ReplicatedStorage")
+local RSModules = RS.Modules
+
+local ClientTypes = require(RSModules.ClientTypes)
+
+return ModuleName
+```
+
+- Bind each container **once**, at the top, and require through the alias
+  (`SSModules.X`, not `SS.Modules.X`).
+- Never bind the same container twice under two names (`SS` *and*
+  `ServerStorage` in one file is a bug).
+- `SS` and `RS` are one letter apart and mean opposite sides of the
+  replication boundary — read them aloud when pairing them.
+- A module in `ReplicatedStorage` can never require a `ServerStorage`
+  module; move the data instead (precedent: `StatFormulas`).
+
+## Knowledge Notes — the Obsidian Vault, not `.opencode`
+
+**Write knowledge notes into the Obsidian Vault. Never create a parallel wiki
+under `.opencode/wiki/` (or any other folder) — the user has asked for this
+explicitly, and a second tree is a second source of truth.**
+
+The Vault is the single source of truth for knowledge in this project. It is
+plain markdown on disk, so ordinary file tools (`read` / `edit` / `write`) are
+all that is needed; the obsidian MCP is optional.
+
+Where things go:
+
+| Note | Where | Shape |
+|---|---|---|
+| Reference / how-does-X-work notes | `Vault/Documentation/` | `# Title` → `Date:` / `Status:` / `Source docs:` → `##` sections |
+| A decision that was made and why | `Vault/Decision Logs/` | `# Decision: <Title>` → `## Date` → `## Context` → `## Decisions` → `### 1. …` |
+| One-off notes, environment fixes | `Vault/Misc/` | free-form |
+| Superseded designs | `Vault/Documentation/Completed/` | keep for the audit trail |
+| Drafts | `Vault/Documentation/Stubs/` | |
+
+- **Cross-link with Vault-relative paths**, e.g.
+  `Vault/Documentation/Movement - Rig Rotation Authority.md` — not `[[wiki-links]]`.
+- **Do not duplicate**: if a Vault note already covers the ground (e.g. the
+  NPC render-distance decision), extend that one instead of writing a new file.
+- **`Vault/Documentation/` holds one note per topic**, not one per micro-fact.
+  Fold closely-related findings into the existing note rather than fragmenting
+  the tree.
+- Decisions belong in `Decision Logs/`, not in the reference note — record the
+  options considered and why the losing ones lost, so the reasoning survives.
+

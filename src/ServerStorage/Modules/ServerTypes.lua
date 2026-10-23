@@ -8,6 +8,7 @@ local Template = require(ServerScriptService.Data.Template)
 
 local module = {}
 
+
 -- Re-export shared base types
 export type MovementObjData = ClientTypes.MovementObjData
 export type MovementObjMethods = ClientTypes.MovementObjMethods
@@ -32,6 +33,163 @@ export type ElementBase<Data = { [string]: any }> = {
 }
 
 export type ElementObject = ElementBase<any>
+
+
+-------------------------------------------------
+
+-- Resonators
+-------------------------------------------------
+
+
+type PhysDamage = "Slash" | "Pierce" | "Blunt"
+
+export type WeaponParent = {
+	WeaponArt: (self: WeaponParent, char: Model) -> (),
+	Taunt: (self: WeaponParent, char: Model) -> (),
+}
+
+
+export type ResonatorData ={
+	HitboxSize:Vector3,
+	HitboxOffset: CFrame,
+	Assets: {
+		Animations :{
+			Blink: Animation?,
+			Idle: Animation,
+			UnEquip:Animation,
+			Equip: Animation,
+			UpperCut: Animation?,
+			TryParry : Animation?,
+			HyprParryLanded: Animation?,
+			RevengeCounter:Animation?,
+			Swing: {
+				["1"] : Animation,
+				["2"] : Animation,
+				["3"] : Animation,
+				["4"] : Animation,
+			},
+			Hit: {
+				["1"] : Animation,
+				["2"] : Animation,
+				["3"] : Animation,
+				["4"] : Animation,
+			},
+			Movement: {
+				WalkCycles : {
+					IsLow: {
+
+					},
+					Normal : {
+
+					}
+
+				},
+
+				Dodging : {
+					DodgeCancel: Animation,
+					InAir : {
+						W : Animation,
+						A : Animation,
+						S : Animation,
+						D : Animation,
+					},
+					Grounded: {
+						W : Animation,
+						A : Animation,
+						S : Animation,
+						D : Animation,
+					},
+				}
+				
+			}
+		},
+
+		SFX : {
+			Swing : Sound,
+			HyprParrySFX: Sound,
+			Parry: Sound,
+			ParryLanded: Sound,
+			GuardBreak: Sound,
+			GotParried: Sound,
+			BlockingStart: Sound,
+			BlockingStop:Sound,
+			Blocked: Sound,
+		},
+
+		VFX: {
+			Swing: {
+				["1"] : number,
+				["2"] : number,
+				["3"] : number,
+				["4"] : number,
+			},
+		},
+
+		Welds :{
+			HoldingWeaponWeld :Motor6D,
+			IdleWeaponWeld:Motor6D?,
+			--- The SecondWeld template is not needed as its kept in the model of the weapon that needs it so it doesnt need to be normalised in a sense
+		},
+
+		SwingVFX:Instance,
+		
+
+	},
+	BaseDamage:number,
+	DamageType: {
+		Elem : string?,
+		Phys: PhysDamage?,
+	},
+	Durability: number, 
+	MaxDurability: number, 
+	BlockDmg:number,
+	SwingReset:number,
+	SwingFade:number,
+	Super: WeaponParent?,
+	BonusSubStats: {
+		PhysPEN: number,
+		MagicPEN: number,
+		PhysArmour: number,
+		MagicArmour: number,
+		MaxStamina: number,
+		MaxMana: number,
+		MaxMF: number,
+		CritRate: number,
+		CritDmg: number,
+		LuckBonus: number,
+		SpeedBonus: number,
+	},
+	Proficiency:string,
+	ProficiencyLevel:number,
+	WeaponLevel:number,
+}
+
+export type ResonatorMethods = {
+	WeaponArt: (self:Resonator) -> (),
+	Taunt: (self:Resonator) -> (),
+	OnM1Hit: (self:Resonator) -> (),
+	DamageDurablity: (self:Resonator) -> (),
+	BreakWeapon:(self:Resonator) ->(),
+	RepairWeapon:(self:Resonator) ->(),
+	ReturnDmg:(self:Resonator) -> number, --> this might not be need as we just do ResonatorMethods.
+	Z: (self:Resonator) -> (),
+	X: (self:Resonator) -> (),
+	C: (self:Resonator) -> (),
+	V:  (self: Resonator) -> (),
+}
+
+
+export type Resonator = ResonatorData & ResonatorMethods
+
+export type WeaponEntry = {
+	Name: string,
+	WeaponLevel: number?,
+	Durability: number?,
+	Proficiency: string?,
+	ProficiencyLevel: number?,
+}
+
+
 ---------------------------------------------
 -- PLR
 ---------------------------------------------
@@ -51,6 +209,7 @@ export type PLRData = {
 	FirstName: string,
 	LastName: string,
 	HairColor: Color3,
+	Weapon: Resonator,
 	Element: ElementObject,
 	MovementObj: MovementObj,
 	Intent: string,
@@ -111,6 +270,7 @@ export type NPCData = {
 	MobType: string,
 	Character: Model,
 	Element: ElementObject?,
+	Weapon: Resonator,
 	Brain: Script,
 	Talents: {},
 	Skills: {},

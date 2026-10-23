@@ -7,8 +7,16 @@ local FlowManager = require(RSModules.Movement.Ultils.Flow)
 local MovementData = require(RSModules.Movement.Data)
 local Sprinting = require(RSModules.Movement.Mechnanics.Sprinting)
 local SpeedMods = require(RSModules.Movement.Ultils.Speed)
+local CameraLocks = require(RSModules.Movement.Ultils.CameraLocks)
+local Wallrun = require(RSModules.Movement.Mechnanics.Wallrun)
 
 local WeaponAnims = RS.Animations.Weapons
+
+-- Upper bound on how far the player's CURRENT speed may scale the dodge peak
+-- (sprinting is ~2x walk, but the dodge only takes 1.6x of that). Shared with
+-- the server (MovementServer) so the anti-cheat travel budget can mirror the
+-- client's real peak instead of guessing it.
+Dodge.MAX_SPEED_FACTOR = 1.6
 
 local VFXFolder = workspace:WaitForChild("VFX")
 local NPCFolder = workspace:WaitForChild("NPC")
@@ -57,7 +65,6 @@ end
 
 local DodgeCoolDowns = {}
 local CancelCoolDown = {}
-local DiveCoolDowns = {}
 
 local function SetIntent(char, intent)
 	if not RunService:IsServer() then return end
@@ -73,18 +80,20 @@ local function CalculateDodgeSpeed(MovementObj: ClientTypes.MovementObj, isAir: 
     if not char then return nil end 
     local Element = char:GetAttribute("Element")
     -- AGL-scaled (softly) via SpeedMods, honoring the DodgeSpeedMultiplier attribute.
+    -- NO HARD CEILING (2026-10-20): the MaxDodgeSpeed cap was removed -- it
+    -- truncated the peak and ATE the player's carried speed instead of using
+    -- it, which read as a speed loss mid-dodge (not smooth). The only ceiling
+    -- left is the sprint-factor clamp in the peak math (MAX_SPEED_FACTOR).
     local baseSpeed = SpeedMods.GetDodgeSpeed(char)
-    local maxspeed = SpeedMods.GetMaxDodgeSpeed(char)
     if Element == "Astral" and char:GetAttribute("Mode2") then
-        baseSpeed  = baseSpeed * 2
-        maxspeed = maxspeed *2
+        baseSpeed = baseSpeed * 2
     end
    
     if isAir then
         baseSpeed = baseSpeed * MovementData.Data.AirDodgeMultiplier -- air dodges run slightly faster than ground
     end
 
-    return math.min(baseSpeed, maxspeed)
+    return baseSpeed
 end
 
 local function Get3DMovement(MovementObj: ClientTypes.MovementObj)
@@ -137,7 +146,7 @@ local function Get3DMovement(MovementObj: ClientTypes.MovementObj)
 end
 
 function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
-    if not MovementObj or not MovementObj.char or MovementObj.IsActing.Dodging then
+    if not MovementObj or not MovementObj.char or MovementObj:IsDodgeLike() then
         return
     end
 
@@ -250,6 +259,12 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
             if animObj2 then
                 DodgeAnim = hum:FindFirstChildOfClass("Animator"):LoadAnimation(animObj2)
             end
+        else
+            -- Spot dodge: no mover, no peak -- the server only needs the
+            -- retained speed for its travel budget.
+            if not isServer then
+                MovementObj:ServerRequest("Dodge", retained.Magnitude)
+            end
         end
     end
 
@@ -257,10 +272,6 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         DodgeAnim:Play()
     end
     MovementObj.InfoTable.Dodge.Dir = dashdir
-
-    if not isServer then
-        MovementObj:ServerRequest("Dodge", retained.Magnitude) 
-    end
 
     local shouldAlign = (HeldKey == "W" and MovementObj.InfoTable.Dodge.Type ~= "SpotDodge")
     local lv, algin
@@ -292,7 +303,7 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         -- Flat hold setup (curve archived) - respects current movement speed so sprint dodge doesn't tweak
         local walkSpeed = SpeedMods.GetMovementSpeed(char, "WalkSpeed", "Walk")
         local curFlow = MovementObj.Flow and MovementObj.Flow.CurrentSpeed or walkSpeed
-        local speedFactor = math.clamp(curFlow / math.max(1, walkSpeed), 0.85, 1.6) -- sprinting ~2x walk, but dodge only 1.6x faster
+        local speedFactor = math.clamp(curFlow / math.max(1, walkSpeed), 0.85, Dodge.MAX_SPEED_FACTOR) -- sprinting ~2x walk, but the dodge only takes 1.6x of it
         local minCarry = walkSpeed * MovementData.Data.DodgeMinCarry
         local accel = MovementData.Data.DodgeAccelTime
         -- Air dodges run a longer decay tail. Accel/cruise untouched.
@@ -305,11 +316,19 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         -- ~0.04s early, freezing the LV on a stale hover velocity (the air stall).
         local totalDur = cruiseEnd + decay
         local retainedMag = retained.Magnitude
-        local maxDodge = SpeedMods.GetMaxDodgeSpeed(char)
         local basePeak = DodgeSpeed * MovementData.Data.DodgePeakScale * speedFactor
-        -- peak includes retained so total distance matches old budget
-        local peak = math.min(maxDodge, basePeak + retainedMag)
+        -- NO CAP (2026-10-20): the MaxDodgeSpeed ceiling is gone. The peak is
+        -- the dodge's own speed PLUS the speed the player is already carrying
+        -- -- the carried speed is USED, not eaten (the old ceiling truncated
+        -- the sum and threw the excess away).
+        local peak = basePeak + retainedMag
         peak = math.max(peak, minCarry)
+
+        if not isServer then
+            -- Report the peak we actually used: the server's travel budget is
+            -- built from it (the cap that used to hide the gap is gone).
+            MovementObj:ServerRequest("Dodge", retained.Magnitude, peak)
+        end
 
         -- Air specific: gravity and launch dir (pitch up-only)
         local gravityCounter = Vector3.zero
@@ -330,6 +349,7 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
 
         if shouldAlign then
             if not isServer and hum then hum.AutoRotate = false end
+            CameraLocks.SetNonRotationalLock(true)
             algin = Instance.new("AlignOrientation")
             algin.Name = "DashRotation"
             algin.Mode = Enum.OrientationAlignmentMode.OneAttachment
@@ -391,7 +411,7 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         MovementObj:BarTween(infoTable)
     end
 
-    local function Stop()
+    local function Stop(reason: string?)
         -- Don't early-return on Dodging flag alone — the budget window may have
         -- cleared it while the mover/tail still needs cleanup.
         if not MovementObj.IsActing.Dodging and not lv and not algin then return end
@@ -411,7 +431,7 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         end
 
         if DodgeAnim then DodgeAnim:Stop(); DodgeAnim:Destroy() end
-        if algin and not isServer and hum and hum.Parent then pcall(function() hum.AutoRotate = true end) end
+        CameraLocks.SetNonRotationalLock(false)
         if lv then
             -- Handoff: seed physics with the last mover velocity so the curve
             -- continues ballistically instead of dropping to crawl.
@@ -447,10 +467,26 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         end
         DodgeCoolDowns[MovementObj] = os.clock()
 
+        -- TRANSITION: a dodge that ran its course next to a wall becomes a
+        -- wallrun, so an air dash into a wall carries straight on along it
+        -- instead of dropping. A CANCELLED dodge does not chain - cancelling
+        -- is meant to cancel.
+        if not isServer and reason == nil and MovementObj.States.IsInAir then
+            Wallrun.Start(MovementObj)
+        end
+
         -- Air glide keeper: hold the handoff drift briefly (horizontal only,
         -- Y stays fully physical). Dies on landing, expiry, or teardown.
         -- Ground needs none of this: the floor takes over at handoff.
-        if not isServer and isAir and HRP and HRP.Parent and hum and hum.Parent then
+        if
+            not isServer
+            and isAir
+            and HRP
+            and HRP.Parent
+            and hum
+            and hum.Parent
+            and not MovementObj.IsActing.WallRunning
+        then
             local handoff = HRP.AssemblyLinearVelocity
             local flatHandoff = Vector3.new(handoff.X, 0, handoff.Z)
             if flatHandoff.Magnitude > 1 then
@@ -489,9 +525,10 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
     MovementObj.InfoTable.Dodge.Stop = Stop
 
     local dodgeType = MovementObj.InfoTable.Dodge.Type
-    -- Mirrors totalDur above (curve-completion): spot 0.25, ground 0.44, air 0.49.
+    -- Mirrors totalDur above (curve-completion): spot 0.40 (SpotDodgeDuration,
+    -- 2026-10-18), ground 0.40 (decay 0.25), air 0.49.
     local stopDur = if dodgeType == "SpotDodge"
-        then MovementData.Data.DodgeDuration
+        then MovementData.Data.SpotDodgeDuration
         elseif dodgeType == "AirDodge"
         then MovementData.Data.DodgeCruiseEnd
             + (MovementData.Data.AirDodgeDuration - MovementData.Data.DodgeAccelTime - 0.07)
@@ -503,302 +540,10 @@ end
 
 Dodge.CalculateDodgeSpeed = CalculateDodgeSpeed
 
--- DIVE (E + IsInAir): accelerating forward-then-tips-down stance.
--- No time limit: the mover lives until Landed / DoubleJump (which routes
--- through CancelConflictingActions -> InfoTable.Dodge.Stop) or a dead-man
--- failsafe (death / teardown). Never consumes the DoubleJump air-bonus.
-function Dodge.Dive(MovementObj: ClientTypes.MovementObj)
-    if not MovementObj or not MovementObj.char or MovementObj.IsActing.Dodging then
-        return
-    end
-
-    pcall(function() MovementObj:CancelConflictingActions("Dive") end)
-
-    local char = MovementObj.char
-    local HRP = char:FindFirstChild("HumanoidRootPart")
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    local isServer = RunService:IsServer()
-
-    if DiveCoolDowns[MovementObj] and os.clock() - DiveCoolDowns[MovementObj] < MovementData.Data.DiveCooldown then
-        return
-    end
-    if not HRP or not hum then
-        return
-    end
-    -- Double-guard: the E resolver already gates on IsInAir, this covers
-    -- server/client state races (grounded E must equip, never dive).
-    if not MovementObj.States.IsInAir then
-        return
-    end
-
-    if not isServer then
-        local ClientHelpful = require(RSModules.ClientHelpfull)
-        if ClientHelpful.CheckForAttributes(char, true, true, true, true, false, true, true, false) then
-            return
-        end
-        -- Same 20 stamina price as a dodge, shared pool.
-        if ClientHelpful.CheckStamina(char, "Dodge") then
-            return
-        end
-    end
-
-    -- Commit the forward line once: camera flat at entry, HRP flat fallback.
-    local flatDir = Vector3.new(0, 0, 1)
-    do
-        local cam = GetCamera()
-        if cam and cam.CFrame then
-            local f = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-            if f.Magnitude > 0.05 then
-                flatDir = f.Unit
-            end
-        end
-        if flatDir == Vector3.new(0, 0, 1) then
-            local hf = Vector3.new(HRP.CFrame.LookVector.X, 0, HRP.CFrame.LookVector.Z)
-            if hf.Magnitude > 0.05 then
-                flatDir = hf.Unit
-            end
-        end
-    end
-    local downDir = Vector3.new(0, -1, 0)
-
-    -- Entry speed: same AGL-aware base as air dodge, boosted, plus retained
-    -- incoming flat momentum along the dive line. Capped to DiveMaxSpeed so
-    -- the validator has a provable ceiling.
-    local walkSpeed = SpeedMods.GetMovementSpeed(char, "WalkSpeed", "Walk")
-    local curFlow = MovementObj.Flow and MovementObj.Flow.CurrentSpeed or walkSpeed
-    local speedFactor = math.clamp(curFlow / math.max(1, walkSpeed), 0.85, 1.6)
-    local baseSpeed = CalculateDodgeSpeed(MovementObj, true)
-    if not baseSpeed then return end
-    local incomingFlat = Vector3.new(HRP.AssemblyLinearVelocity.X, 0, HRP.AssemblyLinearVelocity.Z)
-    local retainedMag = math.max(0, incomingFlat:Dot(flatDir)) * MovementData.Data.DodgeMomentumRetention
-    local cur = math.min(
-        MovementData.Data.DiveMaxSpeed,
-        baseSpeed * MovementData.Data.DiveSpeedBoost * speedFactor + retainedMag
-    )
-    cur = math.max(cur, walkSpeed * MovementData.Data.DodgeMinCarry)
-
-    FlowManager.OnDive(MovementObj)
-    -- A previous air glide must not fight the dive mover.
-    do
-        local dodgeInfo = MovementObj.InfoTable.Dodge
-        local oldGlide = dodgeInfo and dodgeInfo._GlideConn :: RBXScriptConnection?
-        if oldGlide then
-            pcall(function() (oldGlide :: RBXScriptConnection):Disconnect() end)
-            dodgeInfo._GlideConn = nil
-        end
-    end
-    MovementObj.IsActing.Dodging = true
-    SetIntent(char, "Dodge")
-    MovementObj.InfoTable.Dodge.Type = "Dive"
-    MovementObj.InfoTable.Dodge.Dir = flatDir
-
-    if not isServer then
-        MovementObj:ServerRequest("Dive", retainedMag)
-    end
-
-    local att = HRP:FindFirstChild("DodgeAtt")
-    if not att then
-        att = Instance.new("Attachment")
-        att.Parent = HRP
-    end
-    att.Name = "DodgeAtt"
-
-    local lv = Instance.new("LinearVelocity")
-    lv.Name = "DashForce"
-    lv.Attachment0 = att
-    lv.MaxForce = math.huge
-    lv.RelativeTo = Enum.ActuatorRelativeTo.World
-    lv.Parent = HRP
-
-    -- Dive always faces its fall line (not W-only like Q dash).
-    -- Pose compensation: the dive anim is authored face-up, so the root
-    -- carries an extra local-X pitch putting the body headfirst along dir.
-    local posePitch = math.rad(MovementData.Data.DivePosePitch)
-    if not isServer and hum then hum.AutoRotate = false end
-    local align = Instance.new("AlignOrientation")
-    align.Name = "DashRotation"
-    align.Mode = Enum.OrientationAlignmentMode.OneAttachment
-    align.Attachment0 = att
-    align.MaxTorque = math.huge
-    align.Responsiveness = 18
-    align.CFrame = CFrame.lookAlong(Vector3.zero, flatDir) * CFrame.Angles(posePitch, 0, 0)
-    align.Parent = HRP
-
-    -- Per-weapon Dive anim: RS.Animations.Weapons.<Weapon>.Movement.Dive.
-    local CurrentWeapon = char:GetAttribute("CurrentWeapon") or "BareFists"
-    local animObj = WeaponAnims[CurrentWeapon].Movement.Dive
-    local DiveAnim = nil
-    if animObj then
-        local animator = hum:FindFirstChildOfClass("Animator")
-        if animator then
-            local okLoad, track = pcall(function() return animator:LoadAnimation(animObj) end)
-            if okLoad and track then DiveAnim = track end
-        end
-    end
-    if DiveAnim then
-        pcall(function() DiveAnim:Play(0.1) end)
-    end
-
-    local entryBias = MovementData.Data.DiveEntryBias
-    local endBias = MovementData.Data.DiveEndBias
-    local arcTime = math.max(0.05, MovementData.Data.DiveArcTime)
-    local accel = MovementData.Data.DiveAccel
-    local maxSpeed = MovementData.Data.DiveMaxSpeed
-    local t = 0
-
-    local conn: RBXScriptConnection? = nil
-    local diedConn: RBXScriptConnection? = nil
-    local stopped = false
-
-    local function Stop()
-        if stopped then return end
-        stopped = true
-        if conn then
-            pcall(function() (conn :: RBXScriptConnection):Disconnect() end)
-            conn = nil
-        end
-        if diedConn then
-            pcall(function() (diedConn :: RBXScriptConnection):Disconnect() end)
-            diedConn = nil
-        end
-        MovementObj.InfoTable.Dodge._CurveConn = nil
-        if DiveAnim then
-            pcall(function() (DiveAnim :: AnimationTrack):Stop() end)
-            pcall(function() (DiveAnim :: AnimationTrack):Destroy() end)
-            DiveAnim = nil
-        end
-        if align and not isServer and hum and hum.Parent then
-            pcall(function() hum.AutoRotate = true end)
-        end
-        if lv then
-            pcall(function() lv:Destroy() end)
-        end
-        if align then
-            pcall(function() align:Destroy() end)
-        end
-
-        MovementObj.IsActing.Dodging = false
-        MovementObj.InfoTable.Dodge.Type = "None"
-        SetIntent(char, "None")
-
-        FlowManager.OnDodgeEnd(MovementObj, function()
-            if isServer then return end
-            if MovementObj.IsActing.IsEXSprinting then
-                MovementObj.IsActing.IsSprinting = false
-                Sprinting.NormalToggle(MovementObj)
-                MovementObj.IsActing.IsEXSprinting = false
-                Sprinting.ExToggle(MovementObj)
-            else
-                MovementObj.IsActing.IsSprinting = false
-                Sprinting.NormalToggle(MovementObj)
-            end
-        end)
-
-        if not isServer then
-            local infoTable = { Action = "Dodge" }
-            MovementObj:BarTweenStop(infoTable)
-        end
-        DiveCoolDowns[MovementObj] = os.clock()
-    end
-
-    MovementObj.InfoTable.Dodge.Stop = Stop
-
-    -- Dead-man failsafe: orphaned dive LV on a dead char is a fling bug.
-    diedConn = hum.Died:Connect(function()
-        Stop()
-    end)
-
-    conn = RunService.Heartbeat:Connect(function(dt)
-        if stopped then return end
-        if not lv or not (lv :: LinearVelocity).Parent or not char.Parent then
-            Stop()
-            return
-        end
-        t += dt
-        local u = math.clamp(t / arcTime, 0, 1)
-        -- easeInQuad: slow tip at first (leap read), commits late.
-        local k = lerp(entryBias, endBias, u * u)
-        local dir = (flatDir * (1 - k) + downDir * k).Unit
-        cur = math.min(maxSpeed, cur + accel * dt)
-        -- Anti-fling: head-on wall contact kills the mover only. Stance
-        -- (Type Dive), align, and anim survive until Landed per design.
-        if HitWallHeadOn(char, HRP.Position, dir, cur, dt) then
-            pcall(function() (lv :: LinearVelocity):Destroy() end)
-            if conn then
-                pcall(function() (conn :: RBXScriptConnection):Disconnect() end)
-                conn = nil
-            end
-            MovementObj.InfoTable.Dodge._CurveConn = nil
-            return
-        end
-        local diveMover = lv :: LinearVelocity
-        diveMover.VectorVelocity = dir * cur
-        -- Landing brake: at dive speeds Landed fires AFTER penetration and
-        -- the solver ejects (the fling) — post-touchdown zeroing can't undo
-        -- it. When the floor is close, clamp descent to a solver-safe sink
-        -- rate; stance still ends at Landed via the normal hook.
-        do
-            local velocityNow: Vector3 = diveMover.VectorVelocity
-            local downSpeed = math.max(0, -velocityNow.Y)
-            if downSpeed > 0 then
-                local brakeParams = RaycastParams.new()
-                brakeParams.FilterDescendantsInstances = { char }
-                brakeParams.FilterType = Enum.RaycastFilterType.Exclude
-                -- Posture + velocity landing system: the align holds headfirst
-                -- pitch all the way into contact, so the head strikes first
-                -- and the humanoid trips (physics ragdoll, nowhere to go).
-                -- Single 12-stud scan, two zones: level out early (feet-down
-                -- landing posture), clamp descent late (solver-safe sink).
-                -- Stance still ends at Landed via the normal hook.
-                local brakeLength = 12
-                local floorHit = workspace:Raycast(
-                    HRP.Position,
-                    Vector3.new(0, -1, 0) * brakeLength,
-                    brakeParams
-                )
-                if floorHit then
-                    -- Feet-down: upright facing on the committed flat line,
-                    -- headfirst pitch dropped so the head can't strike first.
-                    if align and (align :: AlignOrientation).Parent then
-                        pcall(function()
-                            local levelAlign = align :: AlignOrientation
-                            -- Stiffened: ~0.08s to level at full-send depths.
-                            levelAlign.Responsiveness = 60
-                            levelAlign.CFrame =
-                                CFrame.lookAlong(Vector3.zero, flatDir)
-                        end)
-                    end
-                    if floorHit.Distance < 4 then
-                        diveMover.VectorVelocity =
-                            Vector3.new(velocityNow.X, math.max(velocityNow.Y, -12), velocityNow.Z)
-                    end
-                    return
-                end
-            end
-        end
-        if align and (align :: AlignOrientation).Parent then
-            pcall(function()
-                (align :: AlignOrientation).CFrame = CFrame.lookAlong(Vector3.zero, dir) * CFrame.Angles(posePitch, 0, 0)
-            end)
-        end
-        if DiveAnim then
-            pcall(function()
-                (DiveAnim :: AnimationTrack):AdjustSpeed(0.9 + 0.5 * (cur / maxSpeed))
-            end)
-        end
-    end)
-    MovementObj.InfoTable.Dodge._CurveConn = conn
-
-    if not isServer then
-        local infoTable = { Action = "Dodge" }
-        MovementObj:BarTween(infoTable)
-    end
-end
-
 function Dodge.DodgeCancel(MovementObj: ClientTypes.MovementObj)
     if not MovementObj or not MovementObj.IsActing.Dodging then return end
     -- Dive is a committed stance: only Landed / DoubleJump kill it, RMB aborts Q dashes only.
-    if MovementObj.InfoTable.Dodge.Type == "Dive" then return end
+    if MovementObj.IsActing.Diving then return end
     local isServer = RunService:IsServer()
     local cooldownTime = isServer and os.clock() or tick()
 
@@ -810,7 +555,7 @@ function Dodge.DodgeCancel(MovementObj: ClientTypes.MovementObj)
     local DodgeCancelAnim = hum.Animator:LoadAnimation(WeaponAnims[currentWeapon].Dodging.DodgeCancel)
 
     if typeof(MovementObj.InfoTable.Dodge.Stop) == "function" then
-        MovementObj.InfoTable.Dodge.Stop()
+        MovementObj.InfoTable.Dodge.Stop("Cancel")
     end
 
     DodgeCancelAnim:Play()

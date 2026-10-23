@@ -1,21 +1,21 @@
 local module = {}
 local RS = game:GetService("ReplicatedStorage")
 local SS = game:GetService("ServerStorage")
-local ServerStorage = game:GetService("ServerStorage")
 local SSModules = SS.Modules
 
 -- Module references
+local ServerTypes = require(SS.Modules.ServerTypes)
 local ElementInfo = require(SSModules.Dictionaries.ElementInfo)
 local HelpfulModule = require(SSModules.Other.Helpful)
-local StatFormulas = require(SSModules.Other.StatFormulas)
-local Textmod = require(RS.Modules.text)
+local StatFormulas = require(RS.Modules.Other.StatFormulas)
+local _Textmod = require(RS.Modules.text)
 local Combat_Data = require(SSModules.Combat.Data.CombatData)
+local CombatHelper = require(SSModules.Combat.CombatHelper)
 
 
 -- Tables
 local Welds = Combat_Data.Welds
 local EquipAnims = Combat_Data.EquipAnims
-local UnEquipAnims = Combat_Data.UnEquipAnims
 local IdleAnims = Combat_Data.IdleAnims
 local TransformAnims = Combat_Data.TransformAnims
 local EquipDebounce = Combat_Data.EquipDebounce
@@ -27,68 +27,7 @@ local WeaponsWeld = RS.Welds.Weapons
 local WeaponsAnimations = RS.Animations.Weapons
 local TransformConnections = {}
 
--- Resolves the real ElementObject via PLR/NPC instance, not just the string attribute.
--- Lazy-requires inside the function to avoid circular plr -> Mode_Module -> plr.
-local function getElementObj(char: Model, npc: any?): any?
-	-- Fast path: npc param already carries .Element (npc.lua passes self)
-	if npc and typeof(npc) == "table" and (npc :: any).Element ~= nil then
-		return (npc :: any).Element
-	end
-	-- Try PLR lookup via Player -> PLR object
-	local plr = game.Players:GetPlayerFromCharacter(char)
-	if plr then
-		local ok, plrMod = pcall(require, SSModules.Objects.plr)
-		if ok and plrMod and plrMod.GetPLRFromPlayer then
-			local ok2, plrObj = pcall(plrMod.GetPLRFromPlayer, plr)
-			if ok2 and plrObj and (plrObj :: any).Element then
-				return (plrObj :: any).Element
-			end
-		end
-	end
-	-- Fallback: NPC lookup via Character -> NPC object (covers char without npc param, e.g. Revert)
-	local ok3, npcMod = pcall(require, SSModules.Objects.npc)
-	if ok3 and npcMod and npcMod.GetNpcFromCharacter then
-		local ok4, npcObj = pcall(npcMod.GetNpcFromCharacter, char)
-		if ok4 and npcObj and (npcObj :: any).Element then
-			return (npcObj :: any).Element
-		end
-	end
-	return nil
-end
 
-local function MakeWeaponInvisible(char, Weapon)
-	if not Weapon and char then
-		return
-	end
-
-	Weapon.transparency = 0.011
-	Weapon.Reflectance = -0.4
-
-	local HRP = char:FindFirstChild("HumanoidRootPart")
-	local InviblePart = RS.Effects.InvisiblePart:Clone()
-	local Weld = Instance.new("WeldConstraint")
-	Weld.Part0 = HRP
-	Weld.Part1 = InviblePart
-	Weld.Parent = HRP
-	InviblePart.Size = Weapon.Size + Vector3.new(0.5, 0.5, 0.5)
-	InviblePart.CFrame = Weapon.CFrame
-	InviblePart.Parent = HRP
-end
-
-local function RemoveInvisibleParts(char, Weapon)
-	if not char then
-		return
-	end
-	local HRP = char:FindFirstChild("HumanoidRootPart")
-	if not HRP then
-		return
-	end
-	for _, part in ipairs(HRP:GetChildren()) do
-		if part.Name == "InvisiblePart" then
-			part:Destroy()
-		end
-	end
-end
 
 local function ModelRefresher(weapon) -- debug function untill the obve function is ready
 	weapon.Transparency = 0
@@ -99,9 +38,12 @@ end
 -- because a transformation interrupted the swing before HitEnd could fire.
 -- CombatModule's Stopped handler also does this, but calling it here ensures
 -- the reset happens before we re-enable mobility / iframes at the end of a transform.
-local function clearAttackState(char)
+local function clearAttackState(char, identifier)
 	char:SetAttribute("Attacking", false)
 	char:SetAttribute("Swing", false)
+	-- The buffered M1 must not survive the interrupt either: the queue lives
+	-- in CombatHelper and is otherwise only drained by the swing's own end.
+	CombatHelper.ClearSwingQueue(identifier)
 end
 
 function module.CleanupForPlayer(identifier)
@@ -117,7 +59,8 @@ end
 ---------------------------------------------------------------------
 -- MODE 1 TRANSFORMATION
 ---------------------------------------------------------------------
-function module.Mode1(char, npc)
+function module.Mode1(obj : ServerTypes.PLR | ServerTypes.NPC)
+	local char = obj.Character
 	if not char or not char:FindFirstChild("Humanoid") then
 		return
 	end
@@ -126,7 +69,7 @@ function module.Mode1(char, npc)
 	local rootPart = char:WaitForChild("HumanoidRootPart")
 
 	local plr = game.Players:GetPlayerFromCharacter(char)
-	local Identifier = plr or npc
+	local Identifier = plr or obj
 	if not Identifier then
 		return
 	end
@@ -146,12 +89,12 @@ function module.Mode1(char, npc)
 		warn("[Mode_Module] Element attribute is invalid for character: " .. char.Name)
 		return
 	end
-	local elemObj = getElementObj(char, npc)
+	local elemObj = obj.Element
 	local elementStats = ElementInfo.getStats(element)
-	local newWeapon = (elemObj and elemObj.Data and elemObj.Data.Mode1Weapon) or elementStats.Mode1
+	local newWeapon = ((obj and (obj::ServerTypes.PLR).Data and (obj::ServerTypes.PLR).Data.VesselInfo and (obj::ServerTypes.PLR).Data.VesselInfo.WeaponMod) or (elemObj and elemObj.Data and elemObj.Data.Mode1Weapon) or elementStats.Mode1)
 	TransformAnims[Identifier] = hum.Animator:LoadAnimation(WeaponsAnimations.Transformations[element].Mode1)
 	rootPart.Anchored = true
-	TransformAnims[Identifier]:Play()
+	TransformAnims[Identifier]:Play() 
 
 	if TransformConnections[Identifier] then
 		TransformConnections[Identifier]:Disconnect()
@@ -172,7 +115,7 @@ function module.Mode1(char, npc)
 
 		-- A transformation can interrupt a swing before HitEnd fires, leaving
 		-- Attacking/Swing stuck. Clear them here before restoring normal state.
-		clearAttackState(char)
+		clearAttackState(char, Identifier)
 
 		char:SetAttribute("CurrentWeapon", newWeapon)
 		
@@ -225,7 +168,8 @@ end
 ---------------------------------------------------------------------
 -- MODE 2 TRANSFORMATION
 ---------------------------------------------------------------------
-function module.Mode2(char, npc)
+function module.Mode2(obj : ServerTypes.PLR | ServerTypes.NPC)
+	local char = obj.Character
 	if not char or not char:FindFirstChild("Humanoid") then
 		return
 	end
@@ -234,7 +178,7 @@ function module.Mode2(char, npc)
 	local rootPart = char:WaitForChild("HumanoidRootPart")
 
 	local plr = game.Players:GetPlayerFromCharacter(char)
-	local Identifier = plr or npc
+	local Identifier = plr or obj
 	if not Identifier then
 		return
 	end
@@ -256,21 +200,21 @@ function module.Mode2(char, npc)
 		warn("[Mode_Module] Element attribute is invalid for character: " .. char.Name)
 		return
 	end
-	local elemObj = getElementObj(char, npc)
+	local elemObj = obj.Element
 	local elementStats = ElementInfo.getStats(element)
 	local newWeapon = (elemObj and elemObj.Data and elemObj.Data.Mode2Weapon) or elementStats.Mode2
-	local dialogue = (elemObj and elemObj.Data and elemObj.Data.Dialogue) or elementStats.Text
+	-- local dialogue = (elemObj and elemObj.Data and elemObj.Data.Dialogue) or elementStats.Text
 
 	hum.Health += 100
 	rootPart.Anchored = true
 
-	TransformAnims[Identifier] = hum.Animator:LoadAnimation(WeaponsAnimations.Transformations[element].Mode1)
+	TransformAnims[Identifier] = hum.Animator:LoadAnimation(WeaponsAnimations.Transformations[element].Mode1) --> this block here would soon be replaced with a cutsceneme module call once made
 
-	if plr then
-		-- Textmod.feed(dialogue, plr)  freezing this for now
-	end
+	-- if plr then
+		-- Textmod.feed(dialogue, plr)  freezing this for now --> this block here would soon be replaced with a cutsceneme module call once made
+	--end
 
-	TransformAnims[Identifier]:Play()
+	TransformAnims[Identifier]:Play() --> this block here would soon be replaced with a cutsceneme module call once made
 
 	if TransformConnections[Identifier] then
 		TransformConnections[Identifier]:Disconnect()
@@ -290,7 +234,7 @@ function module.Mode2(char, npc)
 		end
 
 		-- Clear any stuck attack state from a swing that was interrupted by this transformation
-		clearAttackState(char)
+		clearAttackState(char, Identifier)
 
 		char:SetAttribute("CurrentWeapon", newWeapon)
 		
@@ -343,7 +287,7 @@ function module.Mode2(char, npc)
 		end
 
 		-- Only start MF drain coroutine for players, not NPCs
-		if npc == nil then
+		if (obj::ServerTypes.PLR).Player ~= nil then
 			coroutine.wrap(function()
 				local mf = char:GetAttribute("MF")
 				local maxMF = char:GetAttribute("MaxMF")
@@ -371,7 +315,8 @@ end
 ---------------------------------------------------------------------
 -- REVERT
 ---------------------------------------------------------------------
-function module.Revert(char, npc)
+function module.Revert(obj : ServerTypes.PLR | ServerTypes.NPC)
+	local char = obj.Character
 	if not char or not char:FindFirstChild("Humanoid") then
 		return
 	end
@@ -380,7 +325,7 @@ function module.Revert(char, npc)
 	local torso = char:FindFirstChild("Torso")
 	local rightArm = char:FindFirstChild("Right Arm")
 	local plr = game.Players:GetPlayerFromCharacter(char)
-	local Identifier = plr or npc
+	local Identifier = plr 
 	if not Identifier then
 		return
 	end
@@ -392,8 +337,7 @@ function module.Revert(char, npc)
 		warn("[Mode_Module] Element attribute is invalid for character: " .. char.Name)
 		return
 	end
-	local elemObj = getElementObj(char, npc)
-
+	local elemObj = obj.Element
 	-- Mode2 -> Mode1 downgrade: different from Mode1 -> inactive
 	-- This is the "Mode2 -> Mode1" path you asked to separate.
 	if char:GetAttribute("Mode2") then
@@ -403,7 +347,7 @@ function module.Revert(char, npc)
 			elemObj.Data.Dodges = 0 -- reset Time counter
 		end
 		char:SetAttribute("Mode2", false)
-		module.Mode1(char, npc) -- Mode1 will set Mode1=true + call Mode1Init via elemObj
+		module.Mode1(obj) -- Mode1 will set Mode1=true + call Mode1Init via elemObj
 		return
 	end
 
@@ -415,7 +359,6 @@ function module.Revert(char, npc)
 		local newWeapon = "Fists"
 		TransformAnims[Identifier] = hum.Animator:LoadAnimation(WeaponsAnimations.Transformations.Revert)
 	
-		hum.WalkSpeed = 8
 		TransformAnims[Identifier]:Play()
 
 		if TransformConnections[Identifier] then
@@ -443,7 +386,7 @@ function module.Revert(char, npc)
 				end
 
 				-- Clear any stuck attack state from a swing interrupted by this revert
-				clearAttackState(char)
+				clearAttackState(char, Identifier)
 
 				char:SetAttribute("CurrentWeapon", newWeapon)
 

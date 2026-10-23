@@ -119,6 +119,10 @@ function BaseCamera.new()
 
 	-- Mouse locked formerly known as shift lock mode
 	self.mouseLockOffset = ZERO_VECTOR3
+
+	-- Non-rotational lock (game-specific): shiftlock camera without the rig
+	-- yawing to the camera. Toggled by movement systems via PlayerModule.
+	self.nonRotationalLock = false
 	
 	UserGameSettings:SetCameraYInvertVisible()
 	UserGameSettings:SetGamepadCameraSensitivityVisible()
@@ -557,7 +561,15 @@ function BaseCamera:UpdateMouseBehavior()
 
 		-- first time transition to first person mode or mouse-locked third person
 		if self.inFirstPerson or self.inMouseLockedMode then
-			CameraUtils.setRotationTypeOverride(Enum.RotationType.CameraRelative)
+			-- Non-rotational lock: keep the shiftlock CAMERA (locked mouse,
+			-- offset) without the rig yaw-snapping to it — slide/wallrun/dodge
+			-- drive orientation with aligns. First person always faces camera.
+			local useNonRotational = self.nonRotationalLock and not self.inFirstPerson
+			if useNonRotational then
+				CameraUtils.setRotationTypeOverride(Enum.RotationType.MovementRelative)
+			else
+				CameraUtils.setRotationTypeOverride(Enum.RotationType.CameraRelative)
+			end
 			CameraUtils.setMouseBehaviorOverride(Enum.MouseBehavior.LockCenter)
 		else
 			CameraUtils.restoreRotationType()
@@ -644,6 +656,17 @@ end
 
 function BaseCamera:GetMouseLockOffset()
 	return self.mouseLockOffset
+end
+
+-- Game-specific: mirror of CameraModule:SetNonRotationalLock, on this class so
+-- the per-frame sync in CameraModule:Update can write it onto whichever
+-- controller instance is active.
+function BaseCamera:SetNonRotationalLock(state: boolean)
+	self.nonRotationalLock = state
+end
+
+function BaseCamera:GetNonRotationalLock(): boolean
+	return self.nonRotationalLock
 end
 
 function BaseCamera:InFirstPerson(): boolean

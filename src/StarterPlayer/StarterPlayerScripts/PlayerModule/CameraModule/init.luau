@@ -124,6 +124,7 @@ type CameraModuleClass = {
 	OnPlayerAdded: (self: CameraModule, player: Player) -> (),
 	OnPlayerRemoving: (self: CameraModule, player: Player) -> (),
 	OnMouseLockToggled: (self: CameraModule) -> (),
+	SetNonRotationalLock: (self: CameraModule, state: boolean) -> (),
 	OnUserGameSettingsPropertyChanged: (self: CameraModule, propertyName: string) -> (),
 	ShouldUseVehicleCamera: (self: CameraModule) -> boolean,
 	Update: (self: CameraModule, dt: number) -> (),
@@ -139,6 +140,7 @@ export type CameraModule = typeof(setmetatable({} :: {
 	connectionUtil: ConnectionUtil.ConnectionUtil?,
 	currentComputerCameraMovementMode: Enum.ComputerCameraMovementMode? | Enum.DevComputerCameraMovementMode?,
 	occlusionMode: Enum.DevCameraOcclusionMode?,
+	nonRotationalLock: boolean,
 }, {} :: CameraModuleClass))
 
 function CameraModule.new()
@@ -157,6 +159,10 @@ function CameraModule.new()
 	-- Connections to events
 	self.cameraSubjectChangedConn = nil
 	self.cameraTypeChangedConn = nil
+
+	-- Non-rotational shiftlock (game-specific): movement systems toggle this
+	-- while they drive rig orientation with aligns
+	self.nonRotationalLock = false
 
 	-- Adds CharacterAdded and CharacterRemoving event handlers for all current players
 	for _,player in pairs(Players:GetPlayers()) do
@@ -553,6 +559,9 @@ end
 --]]
 function CameraModule:Update(dt)
 	if self.activeCameraController then
+		-- Keep the controller's non-rotational flag in sync with the module's
+		-- (controllers are shared/re-created across mode changes and respawns)
+		self.activeCameraController:SetNonRotationalLock(self.nonRotationalLock)
 		self.activeCameraController:UpdateMouseBehavior()
 
 		local newCameraCFrame, newCameraFocus = self.activeCameraController:Update(dt)
@@ -629,6 +638,15 @@ function CameraModule:OnMouseLockToggled()
 	end
 end
 
-CameraModule.new()
+function CameraModule:SetNonRotationalLock(state: boolean)
+	self.nonRotationalLock = state
+	if self.activeCameraController then
+		self.activeCameraController:SetNonRotationalLock(state)
+	end
+end
 
-return {}
+-- Return the live singleton, matching ControlModule. This previously returned
+-- {} (the instance was constructed and discarded), so PlayerModule:GetCameras()
+-- handed back an empty table and nothing could reach the camera instance --
+-- including EffectsModule's shiftlock toggles, which were silently no-op'd.
+return CameraModule.new()

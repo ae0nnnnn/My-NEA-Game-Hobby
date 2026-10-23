@@ -160,13 +160,16 @@ function module.ResetMobility(char)
 
 	-- AGL + per-action speed multiplier + live flow bonus (client-synced for
 	-- players, read from the server Flow object for NPCs) + GlobalSpeedMult for passives/NPC slow.
+	-- AGL is read through SpeedMods.GetAGL (StatFormulas.GetStat), so the
+	-- mode2 StatMult applies to movement the same as HP/mana/stamina.
 	local SpeedMods = require(RS.Modules.Movement.Ultils.Speed)
 	local flowBonus = module.GetCharFlowBonus(char)
 	local globalMult = SpeedMods.GetGlobalSpeedMult(char)
 
-	-- IsLow+InCombat penalty is centralized in SpeedMods.GetIsLowFactor (x0.65 on
-	-- every speed getter), so ResetMobility applies no local penalty and no longer
-	-- swaps to low sprint keys -- that would double-stack the reduction.
+	-- Combat/low penalties are centralized in the SpeedMods getters: movement
+	-- channels use GetMobilityFactor (-25% InCombat, -55% InCombat+IsLow), so
+	-- ResetMobility applies no local penalty and no longer swaps to low sprint
+	-- keys -- that would double-stack the reduction.
 	local sprinting = char:GetAttribute("Sprinting")
 	local sprintKey = sprinting and "SprintSpeed" or "WalkSpeed"
 	local sprintAction = sprinting and "Sprint" or "Walk"
@@ -203,6 +206,24 @@ end
 function module.RemoveGlobalMult(char, key)
 	local mods = GlobalMultMods[char]
 	if not mods then return end
+	-- TEMP DIAGNOSTIC: a buff that vanishes on its own needs its path named.
+	-- The Astral mode2 buff is applied by Astral:Mode2Init but removed from
+	-- several places, and any of them can fire while mode2 is still live.
+	if key == "astral" then
+		local trace = ""
+		pcall(function()
+			trace = debug.traceback()
+		end)
+		print(string.format(
+			"[GlobalMult] removing 'astral' from %s (Mode1=%s Mode2=%s MF=%s/%s)\n%s",
+			char.Name,
+			tostring(char:GetAttribute("Mode1")),
+			tostring(char:GetAttribute("Mode2")),
+			tostring(char:GetAttribute("MF")),
+			tostring(char:GetAttribute("MaxMF")),
+			trace
+		))
+	end
 	mods[key] = nil
 	local eff = 1
 	for _, v in pairs(mods) do eff *= v end

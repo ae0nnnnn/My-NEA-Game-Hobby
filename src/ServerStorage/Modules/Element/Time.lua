@@ -361,7 +361,7 @@ function Time:C(char: Model)
 	if char:GetAttribute("Mode2") then
 		Mode2_C(self, char)
 	elseif char:GetAttribute("Mode1") then
-		Mode2_C(self, char)
+		Mode1_C(self, char)
 	end
 end
 

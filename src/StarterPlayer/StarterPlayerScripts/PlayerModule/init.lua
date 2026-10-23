@@ -28,4 +28,11 @@ function PlayerModule:GetClickToMoveController()
 	return self.controls:GetClickToMoveController()
 end
 
+-- Game-specific: shiftlock camera WITHOUT the rig yawing to face it.
+-- Movement systems (slide/wallrun/dodge) toggle this via CameraLocks while
+-- they drive character orientation with aligns. See BaseCamera.nonRotationalLock.
+function PlayerModule:SetNonRotationalLock(state: boolean)
+	self.cameras:SetNonRotationalLock(state)
+end
+
 return PlayerModule.new()

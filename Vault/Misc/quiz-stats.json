@@ -1,23 +1,63 @@
 {
-  "totalQuizzed": 110,
-  "correct": 96,
-  "wrong": 14,
-  "streak": 4,
+  "totalQuizzed": 133,
+  "correct": 117,
+  "wrong": 16,
+  "streak": 1,
   "areas": {
     "luau_types": {
       "covered": 18,
       "wrong": 5
     },
     "config": {
-      "covered": 12,
+      "covered": 20,
       "wrong": 0
     },
     "codebase": {
-      "covered": 80,
-      "wrong": 9
+      "covered": 95,
+      "wrong": 11
     }
   },
   "history": [
+    {
+      "date": "2026-10-18",
+      "topic": "non-rotational shiftlock (PlayerModule fork)",
+      "score": "5/5",
+      "weak": [
+        "none"
+      ]
+    },
+    {
+      "date": "2026-10-18",
+      "topic": "wallrun corner wrap",
+      "score": "4/5",
+      "weak": [
+        "same-side guard rationale"
+      ]
+    },
+    {
+      "date": "2026-10-18",
+      "topic": "movement speed stack & combat mobility debuff",
+      "score": "4/5",
+      "weak": [
+        "flow liveness snapshots"
+      ]
+    },
+    {
+      "date": "2026-10-17",
+      "topic": "Caelestia lua config: shimeji migration, R tuxblox, E clash park",
+      "score": "4/4",
+      "weak": [
+        "none"
+      ]
+    },
+    {
+      "date": "2026-10-17",
+      "topic": "wl_shimeji Hyprland native install (convert/import/layer-shell)",
+      "score": "4/4",
+      "weak": [
+        "none"
+      ]
+    },
     {
       "date": "2026-10-13",
       "topic": "dialogue trust boundary validate before lock",
@@ -119,50 +159,16 @@
       "weak": [
         "cancel-attack marker race"
       ]
-    },
-    {
-      "date": "2026-10-03",
-      "topic": "skills-bars-respawn",
-      "score": "2/2",
-      "weak": []
-    },
-    {
-      "date": "2026-10-03",
-      "topic": "reset-on-spawn-fix",
-      "score": "1/1",
-      "weak": []
-    },
-    {
-      "date": "2026-10-03",
-      "topic": "spawn-bag-kit-retake4",
-      "score": "1/1",
-      "weak": []
-    },
-    {
-      "date": "2026-10-03",
-      "topic": "spawn-bag-kit-retake3",
-      "score": "0/1",
-      "weak": [
-        "slashstorm-reconcile"
-      ]
-    },
-    {
-      "date": "2026-10-03",
-      "topic": "spawn-bag-kit-retake2",
-      "score": "1/2",
-      "weak": [
-        "slashstorm-reconcile"
-      ]
     }
   ],
   "improvement": [
-    "AutoRotate gating",
-    "retained-direction",
     "stunhandler-guard-placement",
     "bag-respawn-cause",
     "slashstorm-reconcile",
     "cancel-attack marker race",
     "flag-sites",
-    "none"
+    "none",
+    "flow liveness snapshots",
+    "same-side guard rationale"
   ]
 }

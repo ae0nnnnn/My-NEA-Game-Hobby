@@ -12,6 +12,7 @@ local BlockingEvent = Events.Blocking
 local TransformEvent = Events.Tranform
 local updateEvent = Events.UpdateMovement
 
+local PLR = require(SS.Modules.Objects.plr)
 local HelpfullModule = require(SSModules.Other.Helpful)
 local Combat_Data = require(SSModules.Combat.Data.CombatData)
 local Mode_Module = require(SSModules.Combat.Mode_Module)
@@ -69,16 +70,18 @@ end)
 
 TransformEvent.OnServerEvent:Connect(function(plr, action)
 	local char = plr.Character
+	local obj = PLR.GetPLRFromPlayer(plr)
 	if HelpfullModule.CheckForAttributes(char, true, true, true, nil, true, true, true, nil) then
 		return
 	end
 
+
 	if action == "Mode 1" then
-		Mode_Module.Mode1(char)
+		Mode_Module.Mode1(obj)
 	elseif action == "Mode 2" and char:GetAttribute("Mode1") then
-		Mode_Module.Mode2(char)
+		Mode_Module.Mode2(obj)
 	elseif action == "Revert" then
-		Mode_Module.Revert(char)
+		Mode_Module.Revert(obj)
 	end
 end)
 

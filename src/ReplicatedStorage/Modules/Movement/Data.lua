@@ -1,6 +1,7 @@
 local StarterPlayer = game:GetService("StarterPlayer")
 local Data = {}
 
+
 export type DataSet = {
 	--// General
 	WalkSpeed: number,
@@ -20,6 +21,7 @@ export type DataSet = {
 	DodgeSpeed: number,
 	MaxDodgeSpeed: number,
 	DodgeDuration: number,
+	SpotDodgeDuration: number,
 	DodgeCooldown: number,
 	DodgeCancelCooldown: number,
 	AirDodgeMultiplier: number,
@@ -45,6 +47,7 @@ export type DataSet = {
 	DiveEntryBias: number,
 	DiveEndBias: number,
 	DivePosePitch: number,
+	DiveDoubleJumpConversion: number,
 
 	--// Double Jump
 	DoubleJumpPower: number,
@@ -84,7 +87,6 @@ export type DataSet = {
 	WallRunSpeed: number,
 	WallRunSprintSpeed: number,
 	WallRunExSprintSpeed: number,
-	WallRunDuration: number,
 	WallRunCheckRange: number,
 	WallRunFacingLeniency: number,
 	WallRunFacingMax: number,
@@ -103,10 +105,30 @@ export type DataSet = {
 	WallJumpDecayTime: number,
 	WallJumpWallDirBlend: number,
 	WallJumpRetainFactor: number,
+	-- Wall bounce: holding space while approaching a wall kicks off it in the
+	-- camera's direction, without the run having to attach first.
+	WallBounceRange: number,
+	WallBounceCooldown: number,
+	WallBouncePush: number,
 
 	--// Wall Run Curvature
 	WallRunCurveSteerRate: number,
 	WallRunCurveMaxAngle: number,
+
+	--// Wall Run Corner Wrap
+	WallRunCornerMinAngle: number,
+	WallRunCornerMaxAngle: number,
+	WallRunCornerProbeRange: number,
+	WallRunCornerTolerance: number,
+	WallRunCornerFanSteps: number,
+	WallRunCornerSteerRate: number,
+	WallRunCornerSpeedFactor: number,
+	WallRunCornerSpeedRamp: number,
+	WallRunCornerWrapWindow: number,
+	WallRunCornerCarry: number,
+	WallRunInsideCornerLookAhead: number,
+	WallRunHugGain: number,
+	WallRunHugMaxSpeed: number,
 
 	--// Fall
 	SafeFallDistance: number,
@@ -118,7 +140,9 @@ export type DataSet = {
 
 local DataTable: DataSet = {
 	--// General
-	WalkSpeed = StarterPlayer.CharacterWalkSpeed,
+	WalkSpeed = 16, -- literal (2026-10-18): was StarterPlayer.CharacterWalkSpeed, an
+	-- unversioned place-file property Rojo can't review -- it silently drifts
+	-- (was 22 at audit time vs the 16 everyone assumed). Tune it HERE.
 	JumpHeight = StarterPlayer.CharacterJumpHeight,
 	JumpPower = 50,
 	BaseFov = 70,
@@ -135,6 +159,10 @@ local DataTable: DataSet = {
 	DodgeSpeed = 40,
 	MaxDodgeSpeed = 65,
 	DodgeDuration = 0.25,
+	-- Spot has no mover; this is stopDur only. 0.40 = parry-window parity and
+	-- matches the 24f spot anim (locked 2026-10-18). DodgeDuration (0.25) stays
+	-- the ground directional early-clear budget.
+	SpotDodgeDuration = 0.40,
 	DodgeCooldown = 0.55,
 	DodgeCancelCooldown = 0.5,
 	AirDodgeMultiplier = 1.15,
@@ -144,7 +172,11 @@ local DataTable: DataSet = {
 	AirDodgeCamPitchAngle = 90,
 	DodgeMomentumRetention = 0.20,
 	DodgeAccelTime = 0.04,
-	DodgeDecayTime = 0.29,
+	-- 0.29 -> 0.25 (2026-10-18): ground full window 0.44 -> 0.40 (parry-parity
+	-- evade window; user call "ground also 0.40 since players use it to evade").
+	-- One shared expression re-times client mover, client stopDur and the
+	-- server DashDur/DodgeExpire/validator budget at once.
+	DodgeDecayTime = 0.25,
 	DodgePeakScale = 1.18,
 	DodgeMinCarry = 0.32,
 	-- Cruise end of the dodge velocity curve (see Dodge.lua heartbeat phases:
@@ -163,6 +195,10 @@ local DataTable: DataSet = {
 	DiveArcTime = 0.65,
 	DiveEntryBias = 0.15,
 	DiveEndBias = 0.60,
+	-- A dive is a vertical investment: the double jump that cancels it
+	-- converts this fraction of the dive's fall speed back into horizontal
+	-- speed along the dive's committed line. Capped at DiveMaxSpeed.
+	DiveDoubleJumpConversion = 0.6,
 	-- Extra local-X pitch on the dive align: the dive pose is authored
 	-- face-up (+90 deg about X off the root), so the root pitches -90 to put
 	-- the body headfirst along the fall line. Tune if the pose changes.
@@ -208,12 +244,11 @@ local DataTable: DataSet = {
 	WallRunSpeed = 50,
 	WallRunSprintSpeed = 80,
 	WallRunExSprintSpeed = 85,
-	WallRunDuration = 20,
-	WallRunCheckRange = 4.5,
+	WallRunCheckRange = 6.5,
 	WallRunFacingLeniency = 0.4,
 	WallRunFacingMax = 0.6,
 	WallRunCamLean = 8,
-	WallRunContactRange = 5,
+	WallRunContactRange = 7.5,
 	WallRunCooldown = 0.2,
 	WallRunGravityScale = 0.5,
 	WallRunCarry = 0.15,
@@ -225,12 +260,57 @@ local DataTable: DataSet = {
 	WallJumpHop = 75,
 	WallJumpBoostDuration = 0.15,
 	WallJumpDecayTime = 0.15,
+	WallBounceRange = 5.5,
+	WallBounceCooldown = 0.3,
+	WallBouncePush = 55,
 	WallJumpWallDirBlend = 0.25,
 	WallJumpRetainFactor = 0.6,
 
 	--// Wall Run Curvature
 	WallRunCurveSteerRate = 18,
 	WallRunCurveMaxAngle = 35,
+
+	--// Wall Run Corner Wrap
+	WallRunCornerMinAngle = 40,
+	-- 140 (was 100): the fan's ceiling was the reason an obtuse corner could
+	-- never be found - the required turn was outside the sampled range.
+	WallRunCornerMaxAngle = 140,
+	WallRunCornerProbeRange = 8,
+	-- How far the two wall planes have to meet for a probed surface to count
+	-- as the wall the run continues onto. The corner is detected by a
+	-- forward scan, so it is only known to within one scan step.
+	WallRunCornerTolerance = 4,
+	-- Sweep resolution for the corner probe: the sweep goes all the way
+	-- round, so this is steps over 360 degrees (x2, for both sides). A
+	-- coarse sweep can step over a thin wall corner entirely.
+	WallRunCornerFanSteps = 24,
+	-- The corner pivot's rotation rate, AND (through omega * radius) the
+	-- speed the run travels through a corner: the path's radius is
+	-- speed / omega, so the two are coupled to keep the player against the
+	-- wall instead of arcing off it.
+	WallRunCornerSteerRate = 20,
+	-- The speed the run carries through a corner, as a fraction of its own
+	-- speed. The turn rate then follows from the geometry (speed / radius),
+	-- so the run traces the corner's arc instead of arcing off it.
+	WallRunCornerSpeedFactor = 0.85,
+	-- How fast the run eases into (and out of) the corner speed.
+	WallRunCornerSpeedRamp = 12,
+	-- 0.45 (was 0.3): a 120-degree pivot needs longer than a 40-degree one to
+	-- converge before the re-lock.
+	WallRunCornerWrapWindow = 0.45,
+	WallRunCornerCarry = 0.9,
+	-- Studs ahead to probe for a wall blocking the run: an INSIDE corner never
+	-- loses contact, so the outside-corner probe never fires for it and the
+	-- wrap has to be started early by a look-ahead.
+	WallRunInsideCornerLookAhead = 3.5,
+	-- How fast the run is pulled back onto the wall when its path has drifted
+	-- off the surface (curves, cylinders). The run has no hug constraint of
+	-- its own, so without this it slides away and the contact is lost.
+	-- The hug is a velocity correction pulling the run onto the wall: Gain
+	-- is how hard it corrects per stud of excess distance, and MaxSpeed caps
+	-- the correction so it cannot dominate the run's own speed.
+	WallRunHugGain = 6,
+	WallRunHugMaxSpeed = 45,
 
 	--// Fall
 	SafeFallDistance = 35,

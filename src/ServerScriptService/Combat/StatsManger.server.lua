@@ -1,7 +1,7 @@
 local RS = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local PLRModule = require(ServerStorage.Modules.Objects.plr)
-local StatFormulas = require(ServerStorage.Modules.Other.StatFormulas)
+local StatFormulas = require(RS.Modules.Other.StatFormulas)
 
 local Events = RS.Events
 local StatsEvent = Events.StatsEvent

@@ -29,6 +29,7 @@ local RATES = {
 	WallRunStart = 0.2,
 	WallRunEnd = 0.1,
 	WallRunJump = 0.2,
+	WallBounce = MovementData.Data.WallBounceCooldown,
 	DoubleJump = 0.05,
 	Climb = 0.3,
 	Dodge = MovementData.Data.DodgeCooldown,
@@ -72,6 +73,10 @@ end
 local function CheckAction(state, char, MovementObj:ClientTypes.MovementObj, action, ...)
 	local acting = MovementObj.IsActing
 	local states = MovementObj.States
+	-- A dive is dodge-like: it owns the rig and blocks the other movement
+	-- states exactly like a dash does. The double jump is the deliberate
+	-- exception - it is how a dive is cancelled.
+	local dodging = acting.Dodging or acting.Diving
 
 	--// "blocked" = real state conflicts that can also happen from harmless
 	--// client/server timing races (e.g. buffered inputs during an attack).
@@ -83,7 +88,7 @@ local function CheckAction(state, char, MovementObj:ClientTypes.MovementObj, act
 
 	if action == "SprintStart" then
 		if acting.IsSprinting or acting.IsEXSprinting then return false, "blocked" end
-		if acting.Climbing or acting.WallRunning or acting.Dodging then return false, "blocked" end
+		if acting.Climbing or acting.WallRunning or dodging then return false, "blocked" end
 		if states.IsCrouching then return false, "blocked" end
 		-- Note: no grounded check. The client legitimately starts sprinting while
 		-- airborne (double-tap W buffering a landing), and client/server landing
@@ -91,7 +96,7 @@ local function CheckAction(state, char, MovementObj:ClientTypes.MovementObj, act
 	elseif action == "SprintEnd" then
 		if not acting.IsSprinting and not acting.IsEXSprinting then return false, "blocked" end
 	elseif action == "Climb" then
-		if acting.WallRunning or acting.Dodging then return false, "blocked" end 
+		if acting.WallRunning or dodging then return false, "blocked" end 
 		if not WasRecentlyAirborne(state, char) then return false, "blocked" end 
 
 		if char:GetAttribute("InCombat") then
@@ -104,7 +109,7 @@ local function CheckAction(state, char, MovementObj:ClientTypes.MovementObj, act
 	elseif action == "ExSprintEnd" then
 		if not acting.IsEXSprinting then return false, "blocked" end
 	elseif action == "WallRunStart" then
-		if acting.WallRunning or acting.Climbing or acting.Dodging then return false, "blocked" end
+		if acting.WallRunning or acting.Climbing or dodging then return false, "blocked" end
 		-- Airborne mismatch is a client/server state race (e.g. low wall runs
 		-- where the server humanoid grounds out first), not proof of a cheat.
 		if not WasRecentlyAirborne(state, char) then return false, "blocked" end
@@ -115,7 +120,13 @@ local function CheckAction(state, char, MovementObj:ClientTypes.MovementObj, act
 		-- client tears down the wall run before the jump remote arrives. Never kick.
 		if not acting.WallRunning then return false, "blocked" end
 		if not WasRecentlyAirborne(state, char) then return false, "blocked" end
+	elseif action == "WallBounce" then
+		-- The bounce is a client-side kick off a wall: the server only has to
+		-- not block it. Never kick.
+		if dodging or acting.WallRunning then return false, "blocked" end
 	elseif action == "DoubleJump" then
+		-- acting.Dodging only: a dive must NOT block the double jump - the
+		-- double jump is what cancels a dive and converts its fall speed.
 		if acting.Climbing or acting.WallRunning or acting.Dodging then return false, "blocked" end
 		-- Airborne mismatch is a state race; the jump-count is the hard gate.
 		if not WasRecentlyAirborne(state, char) then return false, "blocked" end
@@ -130,22 +141,22 @@ local function CheckAction(state, char, MovementObj:ClientTypes.MovementObj, act
 			if state.jumpsUsed >= freeJumps then return false, "spoof" end
 		end
 	elseif action == "Dodge" then
-		if acting.Dodging then return false, "spoof" end
+		if dodging then return false, "spoof" end
 	elseif action == "Dive" then
 		-- Dive is a stance, not a burst: entry-gated on air + not already
 		-- diving. Air mismatch is a state race -> blocked, never kick.
-		if acting.Dodging then return false, "blocked" end
+		if dodging then return false, "blocked" end
 		if not WasRecentlyAirborne(state, char) then return false, "blocked" end
 	elseif action == "DodgeCancel" then
-		if not acting.Dodging and not char:GetAttribute("Dodging") then return false, "blocked" end
+		if not dodging and not char:GetAttribute("Dodging") then return false, "blocked" end
 	elseif action == "CrouchStart" then
 		if states.IsCrouching then return false, "blocked" end
-		if acting.Dodging or acting.Climbing or acting.WallRunning then return false, "blocked" end
+		if dodging or acting.Climbing or acting.WallRunning then return false, "blocked" end
 	elseif action == "CrouchEnd" then
 		if not states.IsCrouching then return false, "blocked" end
 	elseif action == "SlideStart" then
 		if states.ISSliding then return false, "blocked" end
-		if acting.Dodging or acting.Climbing or acting.WallRunning then return false, "blocked" end
+		if dodging or acting.Climbing or acting.WallRunning then return false, "blocked" end
 		if not acting.IsSprinting and not acting.IsEXSprinting then return false, "blocked" end
 	elseif action == "SlideEnd" then
 		if not states.ISSliding then return false, "blocked" end

@@ -1,8 +1,8 @@
 # the Great NPC Rebirth -- Brain Transplant, Optimsations, Division of Labour and actually using our legs
 
-> **Status:** Partially executed — audited 2026-09-03; parry-demon pass 2026-10-07 (shared DefensiveReact, all brains wired, HitType); boss phases re-decided 2026-10-07 (separate entities, see Update 2026-10-07 at bottom); re-audited 2026-10-10 (BTree deleted but 3 brains broken, NPC_Info drift, combat face-lock planned)
+> **Status:** Partially executed — audited 2026-09-03; parry-demon pass 2026-10-07 (shared DefensiveReact, all brains wired, HitType); boss phases re-decided 2026-10-07 (separate entities, see Update 2026-10-07 at bottom); re-audited 2026-10-10 (BTree deleted but 3 brains broken, NPC_Info drift, combat face-lock planned); render-distance question settled 2026-10-19 (StreamingEnabled already does the culling — see Update 2026-10-19 at bottom)
 > **Date:** 2026-08-21
-> **Last updated:** 2026-10-10 by Luna + Aeon (audit delta + SmallFry combat face-lock plan)
+> **Last updated:** 2026-10-19 by Anaïs + Aeon (render distance / streaming verdict)
 > **Supersedes:** [[Enemy AI System - Full Design]] (the behavior-tree era design)
 > **Repo:** `~/Documents/Work/Stuff/My-NEA-Game-Hobby`
 
@@ -366,6 +366,16 @@ That's where the perf win actually lives.
 
 Also need to make sure that npcs are able to parry multi hits becuase multiple parry inputs would be required for some (AP-Frames would be too short)
 
+> **RESOLVED 2026-10-19 — render distance / rig culling.** The musing below is
+> kept for the audit trail. The plan it proposed — client-side `ActiveRigs`
+> folder + 1x1x1 placeholder part + "transparency 1" deload — is **dead, do not
+> build it.** Roblox `StreamingEnabled` already does the "hide NPCs that are
+> too far" job natively, per client, and better (instances are *removed* from
+> the client tree, not cosmetically hidden). The "pathfinding math only inside
+> 50-80 studs" half is **not** covered by streaming (streaming is client-side
+> only) and stays open as a separate manual AI-LOD pass. Full verdict:
+> **Update 2026-10-19 — Render distance** at the bottom of this doc. Original
+> note follows.
 
 I am thinking would it be possible to reduce the npc model into just just three parts one for the head, torso and HRP on the server and have the cleints load the meshes, tempoaltes, appearance and animations of the npc? Within a render distance of of around 50 -80 studs around the npc --> also while i am here this should also bethe zone that the "Leader"/"Agressor" do their pathfinding math inside as anything outside it doesnt really matter for them --> hence we save on some compute
 
@@ -470,7 +480,7 @@ These were not in the original plan but are now load-bearing for "actually using
 
 *   Status header said "Approved plan, execution starting" since 2026-08-21 — stale after 2026-08-30 log; now bumped to "Partially executed — audited 2026-09-03".
 *   `Movement Plan — Ground Bounce and Roll` overlap? No, separate. `Addendum A` (wallrun chase-shortcut) is approved but **no code yet** — wallrun wrappers `npc:Climb/WallRun:546-558` are still stubs, funnel not wired into Chase `as transition condition`. Keep as approved TODO.
-*   `Notes for future` at doc bottom (AP multihit, 3-part NPC render distance 50-80 studs, full-rig keep + client deload via `ActiveRigs`) — still valid, outside FSM scope; deload `1 transparency` note confirmed uncertain (need Roblox culling test). Kept as-is.
+*   `Notes for future` at doc bottom (AP multihit, 3-part NPC render distance 50-80 studs, full-rig keep + client deload via `ActiveRigs`) — **updated 2026-10-19**: the render-distance half is now settled. `StreamingEnabled` does the culling natively; the `ActiveRigs` + 1x1x1 + transparency-1 plan is **dead** (the "1 transparency reduces load" question is answered: no). Only the server-side AI-LOD half (pathfinding math only within 50-80 studs) remains open, and it is a manual pass, not a streaming feature. See **Update 2026-10-19 — Render distance** at the bottom.
 
 ### Revised Work Order (post-audit, 2026-09-03)
 
@@ -486,7 +496,7 @@ These were not in the original plan but are now load-bearing for "actually using
 10. [ ] Fill `SkillInfo.NPCs` kits; drive Combat-state attack choice from kit
 11. [ ] Delete `ReplicatedStorage/BehaviorTreeCreator/` + place-file `AI_Trees` folders (Aeon Studio side, Rojo can't)
 12. [ ] Addendum A wallrun chase-shortcut + Addendum B default Aggressor assignment (both deferred, approved but unwired)
-13. [ ] ThreatTable tuning + render-distance culling spike (notes-for-future)
+13. [ ] ThreatTable tuning + **AI-LOD spike** (render-distance culling: the client half is now just "enable `StreamingEnabled` + `ModelStreamingMode = Atomic`", Studio-side; the server half — distance-gated FSM ticks / `SimplePath` recompute / defensive work — is a manual pass. See Update 2026-10-19)
 
 ### Risks if not addressed
 
@@ -766,6 +776,84 @@ Items 1-4 remain [x] done; remaining order now:
   lands later swings more (log whiff value temporarily if needed); 2 feints
   → real swing lands far more; fast weapons still produce one dice roll per
   swing (queue keeps up); whiffs visibly block/dodge instead of freezing.
+
+## Update 2026-10-19 — Render distance: StreamingEnabled, not ActiveRigs
+
+> **Question (Aeon):** the "hide NPCs that are too far" bit in *Notes for
+> future* — doesn't StreamingEnabled already do that?
+> **Verdict (Anaïs, verified against the repo):** yes. The manual plan is
+> dead. Scope: client-side culling only. No code written, no code deleted.
+> **Supersedes:** the render-distance / rig-stripping paragraph in *Notes for
+> future* (original kept there, banner'd as RESOLVED).
+
+### What streaming gives us for free
+
+With `Workspace.StreamingEnabled` on, the server keeps the full instance tree
+and each client only receives `Workspace` descendants inside that client's
+streaming radius. Instances outside it are **removed from the client's tree
+entirely** — not made transparent. No client memory, no client physics, no
+render. Come back into range, the client gets a fresh copy (scripts inside it
+re-run from scratch on stream-in).
+
+Defaults: `StreamingTargetRadius` 64 studs, `StreamingMinDistance` 16 — already
+inside the 50-80 stud band this doc asked for.
+
+### The old plan, item by item
+
+| Old plan item | Verdict |
+|---|---|
+| "transparency 1 reduces the load?" | **No.** A transparent part still exists, still replicates, still costs client memory and physics. This was the doc's open question — it is now answered. |
+| Client-side `ActiveRigs` folder in RS to park far rigs | **Dead.** RS isn't rendered, but the original rig is still in `workspace` on the server, so the client still holds it. To make it work you'd have to destroy the workspace copy client-side, which fights the streaming system (client destroys the instance, streaming re-creates it → churn). A worse re-implementation of a built-in. |
+| 1x1x1 placeholder part carrying name + health | **Dead.** Streaming removes the instance; there is nothing to stand in for. |
+| `HealthChanged` → delete unrendered rigs | **Dead.** Server destroys the NPC, the streamed client copy disappears on its own. |
+| Keep full rig on the server (Humanoid + HRP + Torso) | **Confirmed correct.** `Humanoid:MoveTo` and `SimplePath` need the Humanoid; stripping meshes saves nothing meaningful — one rig copy per NPC is cheap, the cost driver is NPC *count*. |
+| "pathfinding math only inside 50-80 studs" | **Still open** — streaming is client-side only. See AI-LOD below. |
+
+### Actions
+
+1. **Enable `StreamingEnabled`** in Studio (Game Settings → Security). This is a
+   *place-level* setting: the `.rbxl` is not in the Rojo source
+   (`default.project.json` maps only ReplicatedFirst / ReplicatedStorage /
+   ServerScriptService / ServerStorage / StarterGui / StarterPlayer /
+   Workspace), so it cannot be set from source, and `Workspace.StreamingEnabled`
+   is read-only at runtime. The radius knobs are place settings too.
+2. **Set `ModelStreamingMode = Atomic`** on the rig templates in
+   `RS.Models.NPC`. Default integrity mode can stream a model in *partially* —
+   head without torso, weapon without arm. The rigs are R6 + Humanoid; atomic
+   is the correct unit of streaming.
+3. **Verify rig animation after stream-in.** NPC animation is server-driven
+   (`npc.new` destroys the default `Animate` and clones
+   `ServerStorage/Brains/Animate.server.lua`; there is no client `Animate` on
+   NPC rigs). If the server `Animator` state doesn't re-replicate to the
+   freshly-streamed client copy, the fix is the split this doc wanted anyway:
+   server owns AI + physics, a client `LocalScript` in the rig owns the visual
+   animation via replicated attributes.
+4. **Client code must tolerate a missing NPC.** `StatesViewer.client.lua`
+   scans `workspace:GetDescendants()` for Model + Humanoid + HRP — far NPCs
+   simply have no board (fine), but its `boards` table is keyed by Model
+   instance, and a stream-out/in cycle produces a *new* client Model, so stale
+   keys accumulate. Minor: guard the key with an `IsDescendantOf(workspace)`
+   check. `Animate.client.lua` / `Dodge` / `Wallrun` / `Crouch` use
+   `workspace.NPC` as a raycast filter — the folder persists on the client
+   regardless of which children streamed in, so those are unaffected.
+5. **`RS` is not streamed.** Every client receives the rig *templates* in
+   `RS.Models.NPC` whether or not an NPC is nearby, plus the spawned copy once
+   streamed in. Two copies of the mesh data per template — acceptable, but it
+   means "clients load meshes from RS" is a second copy, not a replacement.
+
+### Still open: server compute (AI LOD)
+
+The "Leader/Aggressor do pathfinding math only within 50-80 studs" idea is
+**server-side** and streaming does nothing for it. It needs a manual pass:
+
+- distance-gated FSM tick rate (full rate near a player, e.g. 5 Hz far away),
+- skip `SimplePath` recompute beyond a distance (currently throttled by
+  `>4 studs || >0.5s` — add a distance cut),
+- skip `DefensiveReact` / intent-subscription work for far NPCs,
+- pack `ComputeAsync` duty is already amortised across the pack via
+  `SharedWaypoints` (Addendum B) — that half is done.
+
+Add to the work order as its own item when the other ports land.
 
 ## Related
 

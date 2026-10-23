@@ -14,6 +14,7 @@ local StatusEffects = require(SS.Modules.StatusEffectsModule)
 local Validator = require(SS.Modules.Movement.MovementValidator)
 local DodgeModule = require(RSModules.Movement.Mechnanics.Dodge)
 local SpeedMods = require(RSModules.Movement.Ultils.Speed)
+local CombatHelper = require(SS.Modules.Combat.CombatHelper)
 
 local Events = RS.Events
 local MovementEvent: RemoteEvent = Events.Movement
@@ -70,6 +71,8 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 	end
 
 	if action == "WallRunStart" then
+		-- A movement action taking over must not let a buffered M1 fire after it.
+		CombatHelper.ClearSwingQueue(plr)
 		if MovementObj then
 			MovementObj.IsActing.WallRunning = true
 		end
@@ -173,6 +176,7 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		if not MovementObj.States.IsCrouching then
 			return
 		end
+		SoundsModule.PlaySound(SFX.SFX.Movement.GetUp, Torso)
 		MovementObj.States.IsCrouching = false
 		Flowmanager.OnCrouchEnd(MovementObj)
 	end
@@ -198,15 +202,18 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 	end
 
 	if action == "Dodge" then
-		-- Full-slide iframes (curve-completion 2026-10-15): ground mirrors the
-		-- client Normal stopDur (cruiseEnd + decay = 0.44), not the 0.25
-		-- stamina budget. Spot (no mover) inherits the same window; air 0.49.
+		-- A movement action taking over must not let a buffered M1 fire after it.
+		CombatHelper.ClearSwingQueue(plr)
+		-- Full-slide iframes (curve-completion 2026-10-15, retimed 2026-10-18):
+		-- ground mirrors the client Normal stopDur (cruiseEnd + decay = 0.40),
+		-- not the 0.25 stamina budget. Spot (no mover) inherits the same window
+		-- and matches the client SpotDodgeDuration=0.40; air 0.49.
 		local Config = {
 			DashDur = MovementData.Data.DodgeCruiseEnd + MovementData.Data.DodgeDecayTime,
 			Buffer_distance = 10.0, -- Increased slightly to fully cushion network-to-physics latency
 		}
 
-		local retainedSpeed = ...
+		local retainedSpeed, clientPeak = ...
 		if retainedSpeed and retainedSpeed > 0 then
 			local MaxIncoming = MovementData.Data.MaxDodgeSpeed * 2
 			local MaxRetained = MaxIncoming * MovementData.Data.DodgeMomentumRetention + 20
@@ -236,6 +243,10 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		if isAir then
 			Config.DashDur = MovementData.Data.DodgeCruiseEnd
 				+ (MovementData.Data.AirDodgeDuration - MovementData.Data.DodgeAccelTime - 0.07)
+			-- Air dodges get their own whoosh asset; ground and spot share the ground one.
+			SoundsModule.PlaySound(SFX.SFX.Movement.AirDodge, HRP)
+		else
+			SoundsModule.PlaySound(SFX.SFX.Movement.Dodge, HRP)
 		end
 
 		if isAir then
@@ -275,10 +286,34 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		-- StatesViewer stamp (display-only, tick() base for cross-boundary reads).
 		char:SetAttribute("DodgeExpire", tick() + Config.DashDur)
 
+		-- Travel budget speed. The client reports the peak it actually used
+		-- (the MaxDodgeSpeed ceiling was removed 2026-10-20), so the budget is
+		-- built from that reported peak. The old baseSpeed + retained budget
+		-- sat ~30% under the real peak and every legit sprint dodge would have
+		-- tripped the distance check. The reported peak is validated against
+		-- the legitimate maximum the shared formula can produce before it is
+		-- trusted (MAX_SPEED_FACTOR is the sprint-factor clamp the client uses;
+		-- the minCarry floor is the client's own lower bound on the peak).
+		local budgetSpeed = baseSpeed + (retainedSpeed or 0)
+		if clientPeak and clientPeak > 0 then
+			local walkSpeed = SpeedMods.GetMovementSpeed(char, "WalkSpeed", "Walk") or 0
+			local minCarry = walkSpeed * MovementData.Data.DodgeMinCarry
+			local legitPeak = math.max(
+				baseSpeed * MovementData.Data.DodgePeakScale * DodgeModule.MAX_SPEED_FACTOR + (retainedSpeed or 0),
+				minCarry
+			)
+			if clientPeak > legitPeak then
+				warn(string.format("[ANTI-CHEAT] %s Dodge Peak Spoofing (peak: %.1f / max: %.1f)", plr.Name, clientPeak, legitPeak))
+				budgetSpeed = legitPeak
+			else
+				budgetSpeed = clientPeak
+			end
+		end
+
 		ActiveDodges[plr] = {
 			StartTime = StartTime,
 			StartPos = StartPosition,
-			Speed = baseSpeed + (retainedSpeed or 0),
+			Speed = budgetSpeed,
 			WasAirborne = isAir,
 		}
 
@@ -303,10 +338,15 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 
 				-- The measurement window can outlast the client-side dodge burst, so the
 				-- budget must also cover the fastest speed the character can legitimately
-				-- sustain: ExSprint fallback tier x AGL x the 1.5x flow clamp (Flow
-				-- Config.MaxFlowBonus). This keeps the check AGL/flow-aware and prevents
-				-- false kicks when entering a dodge mid-combo at high AGL.
-				local flowSpeedBound = SpeedMods.GetMovementSpeed(char, "ExSprintFallbackSpeed", "Sprint") * 1.5
+				-- sustain: ExSprint fallback tier x the AGL-scaled Flow clamp (MaxFlowBonus
+				-- breathing with BasePayback + MomentumCompensation and the StatMult-boosted
+				-- AGL pool). Mirrors Flow.lua's heartbeat ceiling exactly, so the check stays
+				-- honest at high AGL, mid-momentum chains and during the mode2 transform.
+				local flowCfg = Flowmanager.Config
+				local momentumCeiling = SpeedMods.AGLMult(SpeedMods.GetAGL(char)) * SpeedMods.GetIsLowFactor(char)
+				local ceilingBonus = flowCfg.BasePayback + flowCfg.MomentumCompensation * (momentumCeiling - 1)
+				local flowSpeedBound = SpeedMods.GetMovementSpeed(char, "ExSprintFallbackSpeed", "Sprint")
+					* flowCfg.MaxFlowBonus * ceilingBonus
 				local expectedSpeed = math.max(TrackedVictim.Speed, flowSpeedBound)
 
 				local ExpectedDistance = expectedSpeed * timeWindow
@@ -375,6 +415,8 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 	end
 
 	if action == "Dive" then
+		-- A movement action taking over must not let a buffered M1 fire after it.
+		CombatHelper.ClearSwingQueue(plr)
 		-- Dive stance entry: one-time gates, no distance budget (open-ended
 		-- fall, capped client-side to DiveMaxSpeed). Cleared on landing
 		-- (airborne poll below) or DoubleJump. All failures blocked, never kick.
@@ -395,11 +437,13 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		end
 
 		char:SetAttribute("Dodging", true)
+		-- The dive shares the "Dodging" combat attribute with the dash; this
+		-- separate flag lets debug overlays (StatesViewer) tell them apart.
+		char:SetAttribute("Diving", true)
 		StatusEffects.RemoveStatusEffect(char, nil, "Burn")
 
 		Flowmanager.OnDive(MovementObj)
-		MovementObj.IsActing.Dodging = true
-		MovementObj.InfoTable.Dodge.Type = "Dive"
+		MovementObj.IsActing.Diving = true
 
 		ActiveDives[plr] = {
 			Token = {},
@@ -438,12 +482,10 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 			ActiveDives[plr] = nil
 			if char and char.Parent then
 				char:SetAttribute("Dodging", false)
+				char:SetAttribute("Diving", false)
 			end
 			if MovementObj and MovementObj.IsActing then
-				MovementObj.IsActing.Dodging = false
-				if MovementObj.InfoTable and MovementObj.InfoTable.Dodge then
-					MovementObj.InfoTable.Dodge.Type = "None"
-				end
+				MovementObj.IsActing.Diving = false
 				Flowmanager.OnDodgeEnd(MovementObj, function() end)
 			end
 		end)
@@ -453,6 +495,13 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		VFX_Event:FireAllClients("Highlight", char, 0.4, Color3.fromRGB(255, 240, 240), Color3.fromRGB(235, 235, 235))
 		VFX_Event:FireAllClients("Trail", char, 0.5)
 		Flowmanager.OnMechanicJump(MovementObj, "WallRunJump")
+	end
+
+	if action == "WallBounce" then
+		-- A movement action taking over must not let a buffered M1 fire after it.
+		CombatHelper.ClearSwingQueue(plr)
+		-- The launch is client-side; the server mirrors the chain credit only.
+		Flowmanager.OnMechanicJump(MovementObj, "WallBounce")
 	end
 
 	if action == "DoubleJump" then
@@ -475,10 +524,10 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		if ActiveDives[plr] then
 			ActiveDives[plr] = nil
 		end
-		if char:GetAttribute("Dodging") == true and MovementObj.InfoTable.Dodge.Type == "Dive" then
+		if char:GetAttribute("Dodging") == true and MovementObj.IsActing.Diving then
 			char:SetAttribute("Dodging", false)
-			MovementObj.IsActing.Dodging = false
-			MovementObj.InfoTable.Dodge.Type = "None"
+			char:SetAttribute("Diving", false)
+			MovementObj.IsActing.Diving = false
 		end
 
 		VFX_Event:FireAllClients("Trail", char, 0.35)

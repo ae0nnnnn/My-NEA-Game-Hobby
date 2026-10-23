@@ -556,6 +556,30 @@ function module.Dodging(char, eChar, hitpos)
 			end
 		end)
 
+		-- Got-dodged punish (locked 2026-10-18): a clean spot read earns the
+		-- parry treatment. 0.35 stun = parry parity, closes the counter-race
+		-- (attacker re-init was ~swingReset while the dodger chewed M1 startup).
+		-- Spot ONLY: directional dodges are a passive whiff, no stun. Stun
+		-- pierces armour ("pierce since it's not an attack" — earned-punish
+		-- parity with Parried/AP). Interrupt gate mirrors Parrying():
+		-- uninterruptible skills keep their action. StunHandler wipes
+		-- PostDodgeMark on the STUNNED char (attacker) only, so the dodger's
+		-- bank above survives its 1.0s window.
+		local attackerIntent = IntentService.GetIntent(char, nil)
+		local skillData = SkillInfo.getSkill(attackerIntent)
+		if not skillData or skillData.ParryInterupt ~= false then
+			ServerCombatModule.stopAnims(char.Humanoid)
+			local attackerWeapon = char:GetAttribute("CurrentWeapon")
+			local atkFolder = attackerWeapon and WeaponAnimsFolder[attackerWeapon] or nil
+			local GotParriedAnim = atkFolder and atkFolder.Blocking and atkFolder.Blocking.GotParried or nil
+			if GotParriedAnim then
+				pcall(function()
+					char.Humanoid.Animator:LoadAnimation(GotParriedAnim):Play()
+				end)
+			end
+			StunHandler.Stun(char.Humanoid, 0.35, 0, 0, true, nil, "Spot")
+		end
+
 		local ePlr = players:GetPlayerFromCharacter(eChar)
 		if ePlr then
 			MovementEvent:FireClient(ePlr, "DodgeSuccessCancel")

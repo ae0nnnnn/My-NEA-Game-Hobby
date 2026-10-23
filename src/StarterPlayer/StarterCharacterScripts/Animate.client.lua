@@ -288,7 +288,13 @@ local function startClimbPush(wallHit)
 	end
 
 	task.delay(0.2, function()
-		SoundsModule.PlaySound(SFX.SFX.Movement.ClimbSound)
+		-- Parent the clone or it never plays: SoundsModule.PlaySound sets
+		-- Sound.Parent, and a parentless Sound is silent. HRP is the anchor
+		-- (same as LeapSound in MovementServer). The guard covers dying on a
+		-- wall inside the 0.2s delay, which would leave HRP destroyed.
+		if HRP.Parent then
+			SoundsModule.PlaySound(SFX.SFX.Movement.ClimbSound, HRP)
+		end
 	end)
 
 	-- Push window: the next push can queue once this expires.
@@ -468,7 +474,15 @@ end
 
 
 RunService.Heartbeat:Connect(function()
-	Wallrun.Start(object)
+	-- Holding space is the bounce intent, so the wallrun must not attach.
+	Wallrun.Start(object, UIS:IsKeyDown(Enum.KeyCode.Space))
+	-- WALL BOUNCE: holding space while approaching a wall kicks off it in the
+	-- camera's direction. The run does not have to attach first.
+	-- W + space in the air is the CLIMB, so the bounce stands down for it.
+	local climbWouldFire = object.States.IsInAir and heldKeys.W and canClimb
+	if not climbWouldFire and UIS:IsKeyDown(Enum.KeyCode.Space) then
+		Wallrun.Bounce(object)
+	end
 end)
 
 -------------------------------------------------
@@ -590,8 +604,8 @@ Hum.StateChanged:Connect(function(_, newState) -- other state stuff
 		object.States.IsGrounded = true
 		-- Dive dies on landing: tear down the stance mover before reset.
 		-- (DoubleJump already kills it mid-air via CancelConflictingActions.)
-		if object.InfoTable.Dodge and object.InfoTable.Dodge.Type == "Dive" then
-			pcall(function() (object.InfoTable.Dodge.Stop :: () -> ())() end)
+		if object.IsActing.Diving then
+			pcall(function() (object.InfoTable.Dive.Stop :: () -> ())() end)
 			-- Landing stub (bounce/roll plan): capture the window, kill the
 			-- fall. Stop() destroys the mover but leaves live velocity —
 			-- touchdown at 100+ down is the fling. Y-only zero: dive dies,

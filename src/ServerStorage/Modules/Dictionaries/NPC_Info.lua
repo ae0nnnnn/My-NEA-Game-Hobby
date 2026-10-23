@@ -2,6 +2,12 @@ local NPC_Info = {}
 
 ---// END is misssing as npcs dont have to worry about stamina so its not needed and for downtime they would always use the base time
 
+--- Race: category label for the mob ("Anomaly", "Celestial", ...). NOT a
+--- RaceInfo species key -- nothing consumes this field yet, and passing it to
+--- RaceInfo.GetRaceInfo would return nil. If it ever gets consumed, use a
+--- species key ("Human", "Elven", "Dullahan", "Seraphim", "Arch-Draculain")
+--- or add a matching species entry to RaceInfo.
+
 local info = {
 	["TestNPC"] = {
 		Difficulty = "SmallFry",

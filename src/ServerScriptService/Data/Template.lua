@@ -17,6 +17,24 @@ local SkillData = {
 	["Level"] = 1,
 }
 
+local ResonatorData = {
+	["Name"] = "...", --> The Name of the Resontor
+	["UID"] = "...", --> The key for plr.ResontorCache
+	["WeaponLevel"] = nil :: number?, -- The Level of the weapon from 1 to 11
+	["Durability"] = nil :: number?, -- The Durablity of the Weapon 
+	["Proficiency"] = nil :: string?,
+	["ProficiencyLevel"] = nil :: number?,
+	["IsBound"] = nil :: boolean?,
+	["BoundUserId"] = nil :: number?,
+
+}
+
+
+local VesselInfo = {
+	["WeaponLevel"] = nil :: number?, --> the level of their vessel applies to both mode1 and mode2
+	["WeaponMod"] = nil :: string?, --> the weapon swap mod for mode 1
+	-- No Durablity need to be saved as its only used for the break punish for being hypr parried and should be reset on leave/respwan/and rejoin
+}
 
 local SettingsData = {
 	["Something"] = {} 
@@ -28,6 +46,8 @@ local SettingsData = {
 export type ItemData = typeof(ItemDataTemplate)
 export type SkillData = typeof(SkillData)
 export type Settings = typeof(SettingsData)
+export type ResonatorData = typeof(ResonatorData)
+export type VesselInfo = typeof(VesselInfo)
 
 local Template = {
 	GENERAL = {
@@ -61,10 +81,13 @@ local Template = {
 
 		--- Race and Customisation information
 
-		Race = "Mortal",
+		Race = "Celestial",
 		Character_Name = "...",
 		Character_LastName = "...",
-		Sub_Race = "...",
+		Sub_Race = "Arch-Draculain",
+		-- Anomaly status is layered onto the base race; RaceInfo resolves the
+		-- AnomalyData overlay by base race when this is true.
+		IsAnomaly = false,
 		Flaw = "...",
 		Appearance = {
 			Gender = "...",
@@ -82,7 +105,9 @@ local Template = {
 
 		--- Combat information
 		Element = "...",
-			Skills = {} :: { SkillData },
+		Resonator = nil :: ResonatorData?,
+		VesselInfo = nil :: VesselInfo?,
+		Skills = {} :: { SkillData },
 		Talents = {} :: { string },
 		Classes = {}, --> might soon add class data type but after i have resolved how i am going to store it 
 		PowerLevel = "Squire",

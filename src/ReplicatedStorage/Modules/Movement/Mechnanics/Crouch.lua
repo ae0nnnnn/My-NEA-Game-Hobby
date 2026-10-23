@@ -11,6 +11,7 @@ local Cast = require(RSModules.Cast)
 local MovementData = require(RSModules.Movement.Data)
 local SpeedMods = require(RSModules.Movement.Ultils.Speed)
 local FlowManager = require(RSModules.Movement.Ultils.Flow)
+local CameraLocks = require(RSModules.Movement.Ultils.CameraLocks)
 local cam = game.Workspace.CurrentCamera
 
 local WeaponAnimationFolder = RS.Animations.Weapons
@@ -69,7 +70,7 @@ local function StopChecker(MovementObj: ClientTypes.MovementObj)
 		stop = true
 		return stop
 	end
-	if MovementObj.IsActing.Dodging then
+	if MovementObj:IsDodgeLike() then
 		stop = true
 		return stop
 	end
@@ -276,6 +277,7 @@ function CrouchModule.StartSlide(MovementObj: ClientTypes.MovementObj)
 	SlideDebounce[MovementObj] = true
 	MovementObj.States.ISSliding = true
 	MovementObj:ServerRequest("SlideStart")
+	CameraLocks.SetNonRotationalLock(true)
 
 	FlowManager.OnSlideStart(MovementObj)
 
@@ -315,6 +317,7 @@ function CrouchModule.StartSlide(MovementObj: ClientTypes.MovementObj)
 			SlideAnim:Stop()
 		end
 		MovementObj:ServerRequest("SlideEnd")
+		CameraLocks.SetNonRotationalLock(false)
 		FlowManager.OnSlideEnd(MovementObj, function() end)
 		MovementObj.InfoTable.Slide.Stop = function() end
 		task.delay(0.05, function()

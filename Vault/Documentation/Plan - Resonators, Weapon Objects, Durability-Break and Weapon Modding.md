@@ -1,11 +1,34 @@
 # Plan — Resonators, Weapon Objects, Durability-Break and Weapon Modding
 
 Date: 2026-10-15
-Status: Planned, unbuilt — full Q&A locked 2026-10-15, awaiting build mode
-Scope: New `Resonator`/`StatStick` moveset classes + `WeaponBase → Class → Specific` object hierarchy + invisible `Durability` meter with break flow + `Template.ItemData` weapon fields + global `Proficiency` pool + `M3` Weapon Arts + weapon-specific taunts + elemental Mode1 weapon modding
-Author: Luna (archived conversation 2026-10-15)
+Last amended: 2026-10-21 — build in progress; vessel storage, entry plumbing and type naming amended (§0.1, §5, §11, §20.1, §20.2, §21.3, §21.6)
+Status: Building — full Q&A locked 2026-10-15; spec amended during implementation 2026-10-21
+Scope: New `Resonator`/`StatStick` moveset classes + `WeaponBase → Class → Specific` object hierarchy + invisible `Durability` meter with break flow + weapon-entry storage (`ResonatorData` for resonator/stat-stick, `VesselInfo` for elemental vessels) + global `Proficiency` pool + `M3` Weapon Arts + weapon-specific taunts + elemental Mode1 weapon modding
+Author: Luna (archived conversation 2026-10-15)  and Aeon (only section 0)
 
 ---
+## 0. Quick notes Since I am actually buliding It
+
+All Prop Models would live in Models.Props in Replicated Storage
+All Prop Welds  would live in Welds.Props
+
+Now each taunt action would only need to directly index for the prop they want rather than having it be under some weapon folder. 
+
+Also this also works for emotes as well for when i need to do them
+
+Also for statsticks there is no need to create a new type for them as we would just make their lettered move use the base class' moves which would all be prints or just by empty.
+
+### 0.1 Build-time amendments (2026-10-21)
+
+* **Elemental weapons are called Vessels.** A vessel's slot record is `SlotData.VesselInfo` (§21.6) — it is NOT part of `ItemData` and NOT the `SlotData.Resonator` field.
+* **Vessel durability is session-scoped.** It lives only on the runtime weapon object, is never written to the slot, and resets on leave/respawn/rejoin (§5).
+* **The weapon constructor takes the entry, never the player.** `WeaponGet(obj, name, entry?)` resolves the entry; a class constructor is `X.new(entry: ServerTypes.WeaponEntry)`. `obj` is used only to *resolve* the entry and to own durability writes (§20.2). The level is entry state — it can never be derived from the weapon name.
+* **Entry shapes — three distinct concepts, three names:** `Template.ResonatorData` (resonator/stat-stick entry), `Template.VesselInfo` (vessel record), `ServerTypes.WeaponEntry` (the structural shape handed to a weapon constructor). The *weapon object* type in `ServerTypes.lua` is still named `ServerTypes.Resonator` — the `WeaponObject` rename is open (§17.8).
+* **`module.LevelDmg`** in `Dictionaries/WeaponStats.lua` holds the §10 archetype rows (`Light` / `Med` / `Heavy` / `Fist`), indexed `LevelDmg[archetype][level]` — one global table, not per-class copies.
+* **Weapon fields are flat on the instance** (§8) — `self.Durability`, `self.BaseDamage`, `self.DamageType`, `self.WeaponLevel`, not `self.Data.*`. A `Data` table is the class-level *config* inside a class file, copied onto the instance by the constructor.
+
+
+
 
 ## 1. Context & Motivation
 
@@ -84,9 +107,11 @@ ResonatorObject = {
 
 ## 5. Durability System (Locked)
 
-* **Storage:** `WeaponBase.Data.Durability` + `MaxDurability` live on the runtime object instance (`Element.Weapon` / `Resonator.Weapon` / `StatStick.Weapon`), **plus** `ItemData.Durability` persisted to the database (locked 2026-10-15, §20). Session flow uses the live object (`plr.ResonatorCache[uid]`); every damage/repair writes back to the entry (`entry.Durability = obj.Data.Durability`) so the DB always matches across death and sessions. Persists until cleared by resummon or NPC fix. `WeaponBroken` stays derived (`Durability <= 0`), never stored. Not a char attribute.
+* **Storage — two paths (amended 2026-10-21, see §21.6):**
+  * **Resonator / stat-stick:** `WeaponBase.Durability` + `MaxDurability` live on the runtime object instance (`Resonator.Weapon` / `StatStick.Weapon`), **plus** `ResonatorData.Durability` persisted to the database (locked 2026-10-15, §20). Session flow uses the live object (`plr.ResonatorCache[uid]`); every damage/repair writes back to the entry (`entry.Durability = obj.Durability`) so the DB always matches across death and sessions. Persists until cleared by resummon or NPC fix. `WeaponBroken` stays derived (`Durability <= 0`), never stored. Not a char attribute.
+  * **Vessel (elemental weapon):** runtime object only (`Element.Weapon`). **No durability is stored in the slot** — it exists purely for the hypr-parry break punish and resets on leave/respawn/rejoin, so a vessel is rebuilt at full durability each session and break state does not survive a session. No writeback.
 * **Visibility:** invisible meter by design (no UI bar; `StatesViewer` debug mirror optional).
-* **Element weapons** also carry durability but it is **only consumed by hypr-parry punish**.
+* **Element weapons (vessels)** also carry durability but it is **only consumed by hypr-parry punish** — and it is session-scoped, never persisted (§5 storage, §21.6).
 * **Resonator/stat-stick weapons** drain on **every aggressive combat action except spells** (spells don't exist yet, excluded by default). Locked drain table (tunable):
 
 ```lua
@@ -145,7 +170,9 @@ WeaponBase.lua
 
 ---
 
-## 8. `WeaponBase.Data` — Full Field Table (Locked)
+## 8. `WeaponBase` — Full Field Table (Locked — flat instance fields, amended 2026-10-21)
+
+> **Amended 2026-10-21:** the weapon's fields live **flat on the instance** — `self.Durability`, `self.BaseDamage`, `self.DamageType`, `self.WeaponLevel`, `self.HitboxSize`, … — **not** nested under `self.Data`. A `Data` table exists only as the *class-level config* inside each class file (`Sword.lua`'s `Config`), which the constructor copies onto the instance field by field. Every `Data.`-prefixed reference elsewhere in this plan that meant a weapon field is hereby flat; `Element.Data.Mode1Weapon` / `Resonator.Data.WeaponName` are unrelated and stay nested.
 
 Migrated from `WeaponStats.info` (existing values: `Fists Damage 10 / BlockDmg 6.6 / Knockback 4 / SwingReset 0.14 / SwingFade 0.15 / StunTime 0.25 light`; `Katana 10 / 10 / 5 / 0.225 / 0.2 / 0.3 medium`; `DrakeFang 18 / 12 / 5 / 0.23 / 0.2 / 0.3`; `TwinSpears 18 / 12 / 5 / 0.2 / 0.2 / 0.3`; `ShootingStar 21 / 25 / 6 / 0.28 / 0.25 / 0.4 heavy`; all `BlockingWalkSpeed 6`, `ChipDamage 0` except `Fractured_Kunai 5`/`ShootingStar 10`, `HitboxSize` per weapon, `HitboxOffset CFrame(0,0,-2.3)`):
 
@@ -188,21 +215,23 @@ LevelDamage = {
 
 ---
 
-## 11. `Template.ItemData` Additions (Locked)
+## 11. `Template.ItemData` Additions (Locked — amended 2026-10-21)
+
+> **Amended 2026-10-21:** these fields were **not** added to `ItemDataTemplate` — `ItemData` stays item/accessory-shaped. Weapon state lives on the slim `ResonatorData` entry (§21.2, resonator/stat-stick) and on `VesselInfo` (§21.6, vessel). The field list below is the union of what those two records carry.
 
 ```lua
-WeaponLevel: number?,      -- wiped on unequip / weapon-mod; cleared to 1
-Proficiency: string?,       -- rolled at drop
+WeaponLevel: number?,      -- on the ENTRY (resonator/stat-stick) or on VesselInfo (vessel); wiped to 1 by weapon-mod
+Proficiency: string?,       -- rolled at drop — resonator/stat-stick only (vessels are not drops)
 ProficiencyLevel: number?,  -- 1|2|3 stars
 BaseWeapon: string?,        -- pre-mod name, revert/debug
-Durability: number?,        -- persisted to DB (locked 2026-10-15, §20); write back on every damage/repair
+Durability: number?,        -- resonator/stat-stick entries ONLY: persisted to DB; write back on every damage/repair
 ```
 
-* `Name` stays the resolver key: `Factory.Get(entry.Name)` builds the object, then applies `entry.WeaponLevel` into `obj.Data.WeaponLevel`.
+* `Name` stays the resolver key: `Factory.Get(entry.Name)` builds the object, then applies `entry.WeaponLevel` into `obj.WeaponLevel`. A vessel has no `Name` — its name is derived (§21.6).
 * `DataManager.AddItemData` must copy the new fields through; `InventoryManager.AddItem` puppets keep `BaseName` pattern.
 * **Two separate NPC paths, two remotes — never combined (dupe risk):**
-  * Proficiency-mod: rewrites `Proficiency`/`ProficiencyLevel` only, **preserves `WeaponLevel`** (locked: "doesnt wipe level as it not a complete weapon swap").
-  * Weapon-mod: **elemental Mode1 only**, any-to-any (locked: "any can mod to any", only validation is the Mode1 gate; NPC UI only offers Mode1 path but server still gates in case of manual remote fire). Rewrites `Name`/`Element.Data.Mode1Weapon` + **wipes `WeaponLevel` to 1** ("wiped by the modding process").
+  * Proficiency-mod: rewrites `Proficiency`/`ProficiencyLevel` only, **preserves `WeaponLevel`** (locked: "doesnt wipe level as it not a complete weapon swap"). Resonator/stat-stick entries only — vessels have no proficiency.
+  * Weapon-mod: **elemental Mode1 only**, any-to-any (locked: "any can mod to any", only validation is the Mode1 gate; NPC UI only offers Mode1 path but server still gates in case of manual remote fire). Rewrites `SlotData.VesselInfo.WeaponMod` (the modded vessel's weapon name — the element's own `Data.Mode1Weapon` stays as the default) + **wipes `VesselInfo.WeaponLevel` to 1** ("wiped by the modding process").
 
 ---
 
@@ -231,7 +260,7 @@ ProficiencyPool = {
 
 * "Idle anims are actually just taunts" + "realistic taunts should be weapon specific not element specific" → new `Weapon:Taunt()` method.
 * `TauntAnim` id lives in `Weapon.Data` (§8). Class file sets the basic taunt per weapon class (all Mode1s inherit it); Mode2 / special N-spec weapons override with their own unique taunt (full override, §7).
-* Wiring change: `EquipModule` currently loads `IdleAnims[Id] = LoadAnimation(WeaponsAnimations[currentWeapon].Main.Idle)` — must switch to `Weapon.Data.TauntAnim or fallback`.
+* Wiring change: `EquipModule` currently loads `IdleAnims[Id] = LoadAnimation(WeaponsAnimations[currentWeapon].Main.Idle)` — must switch to `Weapon.TauntAnim or fallback`.
 
 ---
 
@@ -256,8 +285,8 @@ ProficiencyPool = {
 
 1. `Objects/Weapons/WeaponBase.lua` (new) + `Sword/Spear/Scythe/Scepter/Fist.lua` (new) + specifics incl. `DrakeFang.lua` (new) + `WeaponFactory` (new) + `ProficiencyPool` dictionary (new, global).
 2. `Dictionaries/WeaponStats.lua` — shim `getStats` → factory (keep static table until cutover).
-3. `ServerTypes.lua` (+ `ClientTypes.lua`) — `WeaponObject`/`WeaponBase` types, `ResonatorObject`/`StatStickObject` types, `Element.Weapon` field, `...Methods` sync.
-4. `ServerScriptService/Data/Template.lua` — §11 fields.
+3. `ServerTypes.lua` (+ `ClientTypes.lua`) — `WeaponObject`/`WeaponBase` types, `WeaponEntry` (the entry shape handed to a weapon constructor), `ResonatorObject`/`StatStickObject` types, `Element.Weapon` field, `...Methods` sync. Naming is open (§17.8).
+4. `ServerScriptService/Data/Template.lua` — slim `ResonatorData` (§21.2) + `VesselInfo` (§21.6). §11's field list lives on those records, **not** on `ItemData`.
 5. `Data/Modules/DataManager.lua` (`AddItemData`, equip/swap, wipe rules) + `Modules/Other/InventoryManager.lua` (puppet attrs).
 6. `Combat/EquipModule.lua` (broken-model weld rule, `TauntAnim` idle load, Mode-gates) + `Other/Helpful.lua` (`ChangeWeapon` broken-model clone rule).
 7. `BlockModule.lua` (`Parrying`/`HyprParrying` durability hooks) + swing-hit loop (`Swing`/`Blocked` tax) + `BreakWeapon()` two-row branch (§6).
@@ -275,6 +304,9 @@ ProficiencyPool = {
 4. DrakeFang-style once-only `WeaponArt` reset trigger undefined — repair? resummon? death? NPC fix? (Original sketch said "can only be used once before being reset", never defined the reset.)
 5. Resonator init: CLOSED (§20). Spawn-into-fists assumed; building straight to the Mode1 weapon at `plr.new` remains an open alternative.
 6. Sidearm storage + Mode1-break fallback: CLOSED (§21).
+7. **Vessel level across two archetypes (added 2026-10-21, §21.6):** one `WeaponLevel` covers mode 1 and mode 2, but the two weapons can sit in different archetypes — Astral's vessel is Fractured_Kunai (Light) → ShootingStar (Heavy), so at level 9 that is `10.8` vs `23.5` damage from one level number. Either accepted as intended (the transform form hits harder) or split into `Mode1Level`/`Mode2Level`. Time's vessel is Med → Med and is unaffected.
+8. **Weapon-object type rename (added 2026-10-21, §0.1):** the weapon object type in `ServerTypes.lua` is still `Resonator` while the entry shape is `WeaponEntry` and the entry records are `ResonatorData` / `VesselInfo`. Rename the weapon object to `WeaponObject` (and the moveset to `ResonatorObject`) before the surface spreads — every new file inherits the choice.
+9. **Hook naming drift (added 2026-10-21):** the code spells the hooks `OnM1Hit` and `DamageDurablity` (typo); this plan specifies `OnHitPassive` and `DamageDurability`. Settle on the plan's spelling, or amend the plan — but not both.
 
 ---
 
@@ -333,7 +365,7 @@ function Dog:new(name, breed)
     -- Apply child properties
     instance.breed = breed or "Mixed"
     return instance
-end
+en
 
 function Dog:speak()
     -- Explicitly invoke the parent logic passing 'self' manually
@@ -369,6 +401,9 @@ proficiency: string --> this would be the main substat of the weapon basically j
 Proficiency Level: number --> 1,2,3 for 1 stars 2 stars and 3 stars
 WeaponLevel: number --> sourced from new plr data attribute called weapon level that  would be cleared if the unequipped (the level is now in the item itself) or did a weapon mod (for elemental )("It got wiped by the modding processs")
 -- so on and so forth
+Scaling
+Knockback
+ChimpDamamge
 }
 }
 
@@ -463,18 +498,23 @@ Grounding: `plr.new` (`Objects/plr.lua`) builds the element via `require(Element
 ### 20.1 Flow A — Player spawn (elemental, e.g. Time/DrakeFang)
 
 1. `plr.new(Player, Slot)` → profile → `ElementModule.new()`.
-2. **New:** `self.Element.Weapon = WeaponFactory.Get("Fists", nil)` — spawn state is always bare fists (unbreakable, §9). `CurrentWeapon` attribute stays `"Fists"` (existing `SetupStates` line unchanged).
-3. `G` → `Transform "Mode 1"` → `Mode1Init` → **new:** `plr.Element.Weapon = WeaponFactory.Get(plr.Element.Data.Mode1Weapon, equippedEntry)` — entry carries `WeaponLevel/Proficiency/ProficiencyLevel/Durability`.
+2. **New:** `self.Element.Weapon = WeaponFactory.Get("Fists", nil)` — spawn state is always bare fists (unbreakable, §9). `CurrentWeapon` attribute stays `"Fists"` (existing `SetupStates` line unchanged). `SlotData.VesselInfo` is `nil` at spawn — the player owns no vessel yet (§21.6).
+3. `G` → `Transform "Mode 1"` → `Mode1Init` → **new:** `plr.Element.Weapon = WeaponFactory.Get(vesselName, vesselEntry)` — `vesselName = SlotData.VesselInfo.WeaponMod or plr.Element.Data.Mode1Weapon` (the mod wins over the element's default, §21.6); `vesselEntry` carries **only** `WeaponLevel` (vessels have no proficiency and no persisted durability — §5).
 4. `Helpful.ChangeWeapon` welds `RS.Models.Weapons["DrakeFang"]` (unchanged path, keyed on `CurrentWeapon`).
-5. `E` → `EquipModule.EquipWeapon` → **changed:** idle anim loads from `plr.Element.Weapon.Data.TauntAnim`, not `WeaponsAnimations[currentWeapon].Main.Idle`.
+5. `E` → `EquipModule.EquipWeapon` → **changed:** idle anim loads from `plr.Element.Weapon.TauntAnim`, not `WeaponsAnimations[currentWeapon].Main.Idle`.
 6. Assumed (open alternative): spawn-into-fists, build the Mode1 weapon at first transform — NOT building straight to the Mode1 weapon inside `plr.new`.
 
-### 20.2 Flow B — `WeaponFactory.Get(name, entry)`
+### 20.2 Flow B — `WeaponFactory.Get(name, entry)` (amended 2026-10-21)
 
-1. `specific = require(Objects.Weapons[name])`; `obj = specific.new()` — stamps Base → Class → Specific (§7): universal defaults → class defaults (`WeaponClass`, `Archetype`, bleed, basic art/taunt, `BonusSubStats`) → specific overrides (OnHit replaces, art uses conditional super, `DamageMult`, VFX, `TauntAnim`).
-2. Apply entry: `WeaponLevel`, `Proficiency`/`ProficiencyLevel`, `Durability` (else `MaxDurability` fresh).
-3. Return; caller assigns `Element.Weapon` / `Resonator.Weapon`. Swing-time: `GetDamage() = LevelDamage[Archetype][WeaponLevel] × (broken and 0.5 or 1) × (DamageMult or 1)`.
-4. **Iron rule:** factory NEVER returns a shared instance — `Durability`/`UsedArt` are per-character mutable state. Two DrakeFang holders = two objects (NPCs included). A cache hit would leak one player's hypr-parry onto everyone's sword.
+1. **Resolve the module:** `specific = require(Objects/Weapons[name])`, falling back to the class default when the specific is absent (§7). A `name → class` map doubles as the whitelist — never `require` an unvalidated string.
+2. **Resolve the entry** (`WeaponGet(obj, name, entry?)` — the caller may pass it; otherwise it is derived from the owner):
+   * **Resonator / stat-stick:** `obj.Data.Resonator` (the live slot entry, §21.3) when its `Name` matches the requested name.
+   * **Vessel:** `obj.Data.VesselInfo` does **not** hold a name — the vessel's names are derived from the element: mode 1 = `VesselInfo.WeaponMod or Element.Data.Mode1Weapon`, mode 2 = `Element.Data.Mode2Weapon`. If the requested name matches either, the entry is `{ Name = name, WeaponLevel = VesselInfo.WeaponLevel or 1 }` — **no `Durability`, no proficiency** (§5, §21.6).
+   * **NPC / no owner data:** `{ Name = name, WeaponLevel = 1 }`. NPCs have no slot data, so they never take a vessel or resonator entry.
+3. `obj = specific.new(entry)` — stamps Base → Class → Specific (§7): universal defaults → class defaults (`WeaponClass`, `Archetype`, bleed, basic art/taunt, `BonusSubStats`) → specific overrides (OnHit replaces, art uses conditional super, `DamageMult`, VFX, `TauntAnim`). The constructor receives the **entry**, never the owner.
+4. Apply entry: `WeaponLevel` (clamped 1–11, default 1) → `obj.WeaponLevel`; `Proficiency`/`ProficiencyLevel` where present; `Durability` where present, else fresh `MaxDurability` (vessels always take the fresh path).
+5. Return; caller assigns `Element.Weapon` / `Resonator.Weapon`. Swing-time: `GetDamage() = LevelDmg[Archetype][WeaponLevel] × (broken and 0.5 or 1) × (DamageMult or 1)`.
+6. **Iron rule:** factory NEVER returns a shared instance — `Durability`/`UsedArt` are per-character mutable state. Two DrakeFang holders = two objects (NPCs included). A cache hit would leak one player's hypr-parry onto everyone's sword.
 
 ### 20.3 Flow C — Resonator / stat-stick session
 
@@ -520,13 +560,15 @@ ResonatorData = {
 
 Dropped: `Location` (not an item — its own moveset/weapon), `Stat_Rolls`, `ArtefactType`, `Modifiers`, `Count`. Routing consequence stands: no `Location` means hotbar-Location routing can't address these — equip/activation rides the UID-keyed resonator path + storage UI.
 
-### 21.3 One `SlotData` field for the weapon entry ("just use Resonator again")
+### 21.3 `SlotData.Resonator` — the weapon entry field (amended 2026-10-21)
 
 ```lua
 	Resonator = nil :: ResonatorData?, --> whichever weapon entry is live (see below); nil = none
 ```
 
 Single field, three occupants depending on build: brawler's lettered resonator, brawler's stat-stick, or element user's sidearm stat-stick. Equip moves bag → slot (cf. `EquipAccessorySwap`); remove moves slot → bag, hotbar-first (cf. `UnEquipAccessoryToInventory`). Single-active-slot enforcement by replacement: equipping B removes A to a bag-object (bonuses stripped per §21.1).
+
+**Amended 2026-10-21:** vessels are **not** stored here — a vessel has its own slot field, `VesselInfo` (§21.6). This field still carries the element user's *sidearm* stat-stick; their elemental weapon (the vessel) lives in `VesselInfo`.
 
 ### 21.4 Sidearm rules
 
@@ -537,6 +579,25 @@ Single field, three occupants depending on build: brawler's lettered resonator, 
 
 Break in Mode1 → forced revert to base (unchanged, §6) → wield the sidearm immediately if `SlotData.Resonator` holds one, else fists. **Lockout deleted 2026-10-15** — no 5s window in either case; you stay as-is until you `G`-resummon, and resummon costs MF + Mana (spend-or-fail, same pattern as skill `Costs`; can't pay = stay disarmed). **Confirmed 2026-10-15:** `G` with the sidearm out and a broken element weapon resummons — element weapon repaired + wielded, sidearm re-hidden per normal transform behavior (§21.4).
 
+### 21.6 Vessel records — `SlotData.VesselInfo` (added 2026-10-21)
+
+Elemental weapons are **Vessels**. A vessel's slot record:
+
+```lua
+local VesselInfo = {
+	["WeaponLevel"] = nil :: number?, --> 1 to 11; applies to BOTH mode1 and mode2 weapons
+	["WeaponMod"] = nil :: string?, --> the weapon-swap mod for mode 1 (the modded vessel's weapon name)
+}
+```
+
+* **No `Name`** — a vessel's identity is derived, never stored: mode 1 = `VesselInfo.WeaponMod or Element.Data.Mode1Weapon`, mode 2 = `Element.Data.Mode2Weapon` (elements carry both — `Astral.lua:41-42`, `Time.lua:69-70`). `WeaponMod` *is* the modded weapon's name (§11 weapon-mod), and it persists across sessions.
+* **No `Durability`** — vessel durability is session-scoped and lives only on the runtime weapon object (§5). No writeback; break state does not survive a session.
+* **No `UID` / `IsBound` / `Proficiency`** — a vessel is not a droppable item, is not bound, and does not roll proficiency (§12 rolls on drops).
+* **One level for the whole vessel** — mode 1 and mode 2 share `WeaponLevel` even though they are different weapons and can be different archetypes (open balance item, §17.7).
+* **Lifecycle:** `nil` at spawn (bare fists, §20.1) → created on the first Mode 1 transform → `WeaponLevel` persists for the slot's life → weapon-mod wipes `WeaponLevel` to 1 (§11) → the vessel is rebuilt at full durability every session/respawn.
+* **Type:** `Template.VesselInfo`. The factory entry is *synthesized* from it (`{ Name = <derived>, WeaponLevel = ... }`), never persisted as an entry of its own (§20.2).
+* **Sourcing the element's weapons:** `Mode_Module` already resolves the element object (`getElementObj`) and computes the Mode 1 weapon name — that lookup must honour `VesselInfo.WeaponMod` for players, with the element's own `Data.Mode1Weapon` as the default and `elementStats.Mode1` as the NPC fallback.
+
 ---
 
 ## 22. Edge Cases & Final Rulings (Locked 2026-10-15)
@@ -545,7 +606,7 @@ Grounded in code: `Mode_Module` transform destroys every weapon model on the cha
 
 ### 22.1 Respawn
 
-Base, unequipped, always. Elementals come back with sidearm (if slotted) or fists, `Equipped = false`; re-transform is manual Mode1. Respawn never rebuilds a transformed state. (Cache + slot entries + DB all survive death; only the live character model is gone, so respawn re-welds from slot data.)
+Base, unequipped, always. Elementals come back with sidearm (if slotted) or fists, `Equipped = false`; re-transform is manual Mode1. Respawn never rebuilds a transformed state. (Cache + slot entries + DB all survive death; only the live character model is gone, so respawn re-welds from slot data.) **Vessel durability does not survive the respawn** — it is session-scoped (§5, §21.6), so the vessel is rebuilt at full durability; the slot keeps only `WeaponLevel` and `WeaponMod`.
 
 ### 22.2 Mod target ownership
 

@@ -317,6 +317,17 @@ function module.Attack(char, npc)
 	end
 end
 
+--- Drop a buffered M1. The queue is a 0.2s input buffer: a click that
+--- landed mid-swing is held and drained when the swing ends. An interrupt -
+--- a transform, or a movement action taking the character over - must not let
+--- that buffered attack fire afterwards.
+function module.ClearSwingQueue(identifier)
+	if identifier == nil then
+		return
+	end
+	SwingQueue[identifier] = nil
+end
+
 function module.CancelAttack(char, npc)
 	local plr = Players:GetPlayerFromCharacter(char)
 	local Identifier = plr or npc
@@ -330,6 +341,9 @@ function module.CancelAttack(char, npc)
 
 	char:SetAttribute("Attacking", false)
 	char:SetAttribute("Swing", false)
+	-- The buffered M1 deliberately SURVIVES here: this is the feint path, and
+	-- a feint is supposed to pressure the opponent without eating their
+	-- attack. Only an interrupt that takes the character over clears it.
 	ServerCombatModule.stopAnims(hum)
 	-- Kill pending marker connections now: Stopped -> cleanupSwing is async,
 	-- and a Windup marker firing between stopAnims and Stopped would play

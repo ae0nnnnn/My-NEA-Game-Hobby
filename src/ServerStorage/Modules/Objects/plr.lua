@@ -14,7 +14,7 @@ local ServerTypes = require(SSModules.ServerTypes)
 local AcessoryManager = require(SSModules.Other.AccessoriesManager)
 local CombatData = require(SSModules.Combat.Data.CombatData)
 local helpfullModule = require(SSModules.Other.Helpful)
-local StatFormulas = require(SSModules.Other.StatFormulas)
+local StatFormulas = require(RSModules.Other.StatFormulas)
 local CombatHelper = require(SSModules.Combat.CombatHelper)
 local ModeModule = require(SSModules.Combat.Mode_Module)
 local ParryModule = require(SSModules.Parrying)
@@ -65,6 +65,8 @@ local function LoadCharacterAppearance(plr: PLR)
 			AcessoryManager.EquipAccessory(plr.Character, accessoryItem.Name)
 		end
 	end
+
+	AcessoryManager.LoadRaceAcessories(plr)
 
 	local bodyColors = plr.Character:FindFirstChildOfClass("BodyColors") or Instance.new("BodyColors",plr.Character)
 

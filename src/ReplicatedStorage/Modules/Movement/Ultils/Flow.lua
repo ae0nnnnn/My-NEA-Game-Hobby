@@ -32,8 +32,16 @@ local Config = {
     TransitionCushion = 0.12,            
 
     MomentumDecayRate = 4.5,
-    MaxMomentumBonus = 0.30,
+    MaxMomentumBonus = 0.45,
     BaseMomentum = 100,
+    -- Speed-ceiling compensation knobs (2026-10-18): the heartbeat clamp is
+    -- MaxFlowBonus * (BasePayback + MomentumCompensation * (poolScale - 1)),
+    -- poolScale = MaxMomentum/BaseMomentum == AGLMult. BasePayback lifts the
+    -- ceiling for EVERY AGL (1.10 -> base cap 1.43x); MomentumCompensation
+    -- scales the extra headroom with the AGL-scaled pool (0.9 -> ~2.0x at AGL
+    -- 99, paying back the AGL-curve nerf through earned momentum).
+    BasePayback = 1.10,
+    MomentumCompensation = 0.9,
     -- Combat mint (§5): pool points granted client-side on combat success
     -- (server tags only flip the FightingMomentum attribute + tint; the bar
     -- number lives here and combat never wrote to it before).
@@ -83,6 +91,7 @@ local function VerifyFlowStructure(MovementObj: ClientTypes.MovementObj)
         flow.FlowBonus = 1.0
         flow.Momentum = 0
         flow.MaxMomentum = SpeedModule.GetMaxMomentum(MovementObj.char)  --- scaled by AGL via SpeedModule
+        flow.MobilityFactor = SpeedModule.GetMobilityFactor(MovementObj.char) -- baseline for the heartbeat's flip detector
         flow.CurrentSpeed = baseSpeed
         flow.TargetSpeed = baseSpeed
         flow.BaseSpeed = baseSpeed
@@ -177,17 +186,45 @@ function FlowManager.StartSpeedLerp(MovementObj: ClientTypes.MovementObj)
             flow.Momentum = math.max(0, flow.Momentum - (Config.MomentumDecayRate * dt))
         end
 
+        -- LIVE POOL SCALE: MaxMomentum used to be a spawn snapshot, which made
+        -- the IsLow pool-halving and the mode2 pool scale dead mid-life. AGL,
+        -- StatMult, IsLow and InCombat all feed GetMaxMomentum, so re-derive it
+        -- every frame and take the cheap path (one compare) when nothing moved.
+        -- Clamping Momentum to the new max also fires the Flow proxy's
+        -- "Momentum" signal, which is what repaints the StaminaBars fill.
+        local maxMomentum = SpeedModule.GetMaxMomentum(char)
+        if maxMomentum ~= flow.MaxMomentum then
+            flow.MaxMomentum = maxMomentum
+            flow.Momentum = math.min(flow.Momentum, flow.MaxMomentum)
+        end
+
+        -- LIVE MOBILITY DEBUFF: TargetSpeed is a snapshot taken at action start,
+        -- so the getters' combat factor would only land at the NEXT action
+        -- boundary. Detect the flip and re-derive the target for the active
+        -- state -- idempotent, because the getters are the only speed source
+        -- (no ratio math, no double-application path). Slides and dodges own
+        -- their own speed loops, so they are guarded out.
+        if not MovementObj.States.ISSliding and not MovementObj:IsDodgeLike() then
+            local mobilityFactor = SpeedModule.GetMobilityFactor(char)
+            if mobilityFactor ~= flow.MobilityFactor then
+                flow.MobilityFactor = mobilityFactor
+                if MovementObj.IsActing.IsEXSprinting then
+                    flow.TargetSpeed = SpeedModule.GetMovementSpeed(char, "ExSprintSpeed", "Sprint")
+                elseif MovementObj.IsActing.IsSprinting then
+                    flow.TargetSpeed = SpeedModule.GetMovementSpeed(char, "SprintSpeed", "Sprint")
+                else
+                    flow.TargetSpeed = SpeedModule.GetMovementSpeed(char, "WalkSpeed", "Walk")
+                end
+                flow.BaseSpeed = flow.TargetSpeed
+            end
+        end
+
         flow.CurrentSpeed = flow.CurrentSpeed + (flow.TargetSpeed - flow.CurrentSpeed) * lerpAlpha
 
-        -- Absolute-base multiplier so a larger AGL-scaled pool actually raises
-        -- the top speed bonus instead of just slowing the fill.
-        -- Fighting Momentum: combat halves momentum-boost efficiency (server
-        -- attribute truth; both client and server heartbeats run this line).
-        local fighting = hum.Parent and hum.Parent:GetAttribute("FightingMomentum") == true
-        local efficiency = if fighting then Config.FightingMomentumEfficiency else 1.0
-        local momentumMultiplier = 1.0 + ((flow.Momentum / Config.BaseMomentum) * Config.MaxMomentumBonus * efficiency)
-        local finalSpeed = flow.CurrentSpeed * flow.FlowBonus * momentumMultiplier * flow.GlobalSpeedMult
-        local clampedSpeed = math.clamp(finalSpeed, 0, flow.TargetSpeed * Config.MaxFlowBonus* flow.GlobalSpeedMult)
+        -- One implementation of the flow's speed maths: the heartbeat and any
+        -- action that reads the flow live both go through GetFlowSpeeds, so
+        -- the momentum ramp and the chain bonus cannot drift apart.
+        local finalSpeed, clampedSpeed = FlowManager.GetFlowSpeeds(MovementObj)
 
         -- GLOBAL MECHANIC DEBUG MONITOR (Throttled to every 100ms)
         local acting = MovementObj.IsActing
@@ -228,7 +265,7 @@ function FlowManager.StartSpeedLerp(MovementObj: ClientTypes.MovementObj)
         -- SPEED ASSIGNMENT & OVERRIDE SAFETY GUARD
         if MovementObj.States.IsCrouching then
             hum.WalkSpeed = SpeedModule.GetMovementSpeed(MovementObj.char, "CrouchSpeed", "Crouch")
-        elseif MovementObj.IsActing.Dodging then
+        elseif MovementObj:IsDodgeLike() then
             hum.WalkSpeed = flow.BaseSpeed
         elseif not flow.IsTransitioning then
             hum.WalkSpeed = clampedSpeed
@@ -549,6 +586,35 @@ end
 function FlowManager.GetFlowBonus(MovementObj: ClientTypes.MovementObj): number
     local flow = ActiveFlows[MovementObj]
     return flow and flow.FlowBonus or 1.0
+end
+
+--- The flow's LIVE speed: the current speed scaled by the chain bonus, the
+--- momentum multiplier and the global multiplier, clamped to the
+--- momentum-scaled ceiling. Returns the unclamped and the clamped value.
+---
+--- This exists because the actions used to snapshot the flow's target ONCE at
+--- entry and keep it for the action's whole life, which made the flow's
+--- momentum ramp and chain bonus dead for them. An action that owns its own
+--- speed reads THIS instead, so momentum actually reaches it.
+function FlowManager.GetFlowSpeeds(MovementObj: ClientTypes.MovementObj): (number, number)
+    local flow = ActiveFlows[MovementObj]
+    if not flow then
+        return 0, 0
+    end
+
+    local char = MovementObj.char
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local fighting = hum and hum.Parent and hum.Parent:GetAttribute("FightingMomentum") == true
+    local efficiency = if fighting then Config.FightingMomentumEfficiency else 1.0
+
+    local momentumCeiling = if flow.MaxMomentum > 0 then flow.MaxMomentum / Config.BaseMomentum else 1.0
+    local clampMult = Config.MaxFlowBonus
+        * (Config.BasePayback + Config.MomentumCompensation * (momentumCeiling - 1))
+    local momentumMultiplier = 1.0 + ((flow.Momentum / Config.BaseMomentum) * Config.MaxMomentumBonus * efficiency)
+    local finalSpeed = flow.CurrentSpeed * flow.FlowBonus * momentumMultiplier * flow.GlobalSpeedMult
+    local clampedSpeed = math.clamp(finalSpeed, 0, flow.TargetSpeed * clampMult * flow.GlobalSpeedMult)
+
+    return finalSpeed, clampedSpeed
 end
 
 function FlowManager.GetChainCount(MovementObj: ClientTypes.MovementObj): number

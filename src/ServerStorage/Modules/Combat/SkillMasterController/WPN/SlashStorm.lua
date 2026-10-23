@@ -11,7 +11,7 @@ local Events = RS.Events
 
 local MuchachoHitbox = require(SSModules.Hitboxes.MuchachoHitbox)
 local Helpful = require(SSModules.Other.Helpful)
-local StatFormulas = require(SSModules.Other.StatFormulas)
+local StatFormulas = require(RS.Modules.Other.StatFormulas)
 local WeaponStats = require(SSModules.Dictionaries.WeaponStats)
 local IntentService = require(SSModules.Combat.IntentService)
 local CooldownManager = require(SSModules.Combat.CooldownManager)

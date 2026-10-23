@@ -5,7 +5,7 @@ local SS = game:GetService("ServerStorage")
 local RunService = game:GetService("RunService")
 
 local MovementData = require(RS.Modules.Movement.Data)
-local StatFormulas = require(SS.Modules.Other.StatFormulas)
+local StatFormulas = require(RS.Modules.Other.StatFormulas)
 local Helpful = require(SS.Modules.Other.Helpful)
 
 local Tracked = setmetatable({}, { __mode = "k" })

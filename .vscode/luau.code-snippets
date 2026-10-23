@@ -1,0 +1,33 @@
+{
+	"SS alias": {
+		"prefix": "ss",
+		"body": ["local SS = game:GetService(\"ServerStorage\")"],
+		"description": "local SS = game:GetService(\"ServerStorage\")"
+	},
+	"RS alias": {
+		"prefix": "rs",
+		"body": ["local RS = game:GetService(\"ReplicatedStorage\")"],
+		"description": "local RS = game:GetService(\"ReplicatedStorage\")"
+	},
+	"SSModules alias": {
+		"prefix": "ssmodules",
+		"body": [
+			"local SS = game:GetService(\"ServerStorage\")",
+			"local SSModules = SS.Modules"
+		],
+		"description": "SS + SSModules together — the whole server-side chain, ready for house-style requires"
+	},
+	"RSModules alias": {
+		"prefix": "rsmodules",
+		"body": [
+			"local RS = game:GetService(\"ReplicatedStorage\")",
+			"local RSModules = RS.Modules"
+		],
+		"description": "RS + RSModules together — the whole shared-side chain, ready for house-style requires"
+	},
+	"TS alias": {
+		"prefix": "ts",
+		"body": ["local TS = game:GetService(\"TweenService\")"],
+		"description": "local TS = game:GetService(\"TweenService\")"
+	}
+}

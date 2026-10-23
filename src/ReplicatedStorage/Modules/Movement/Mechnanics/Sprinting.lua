@@ -123,8 +123,10 @@ function Sprinting.NormalToggle(MovementObj: ClientTypes.MovementObj)
 		MovementObj.IsActing.IsSprinting = true
 		MovementObj:ServerRequest("SprintStart")
 
-		-- IsLow+InCombat reduction is centralized in SpeedMods.GetIsLowFactor,
-		-- so the low sprint keys are gone -- the getter applies the factor.
+		-- Combat/low reductions are centralized in the SpeedMods getters
+		-- (movement channels use GetMobilityFactor), so the low sprint keys
+		-- are gone -- the getter applies the factor, and Flow's heartbeat
+		-- re-snapshots this target mid-sprint if the combat tag flips.
 		local targetSpeed = SpeedMods.GetMovementSpeed(char, "SprintSpeed", "Sprint")
 		-- FLOW ENGAGEMENT
 		FlowManager.OnSprintStart(MovementObj, targetSpeed, false)

@@ -81,6 +81,7 @@ local function StartFlow(MovementObj)
 		MaxMomentum = SpeedMods.GetMaxMomentum(MovementObj.char),
 		FlowBonus = 1.0,
 		GlobalSpeedMult = MovementObj.char and MovementObj.char:GetAttribute("GlobalSpeedMult") or 1,
+		MobilityFactor = SpeedMods.GetMobilityFactor(MovementObj.char),
 		ChainCount = 0,
 		LastChainTime = 0,
 		IsTransitioning = false,
@@ -100,6 +101,23 @@ local function StartFlow(MovementObj)
 				if MovementObj.Flow then
 					MovementObj.Flow.GlobalSpeedMult = v
 				end
+				-- One-shot readout when a global multiplier lands (Astral's Mode2
+				-- buff, combat slows). The attribute change is the only place
+				-- this is visible, and the question is always "did it apply?"
+				local flow = MovementObj.Flow
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				print(string.format(
+					"[Flow] %s GlobalSpeedMult -> %.3f  target=%.1f current=%.1f walk=%.1f  [Mode1=%s Mode2=%s MF=%s/%s]",
+					char.Name,
+					v,
+					flow and flow.TargetSpeed or 0,
+					flow and flow.CurrentSpeed or 0,
+					hum and hum.WalkSpeed or 0,
+					tostring(char:GetAttribute("Mode1")),
+					tostring(char:GetAttribute("Mode2")),
+					tostring(char:GetAttribute("MF")),
+					tostring(char:GetAttribute("MaxMF"))
+				))
 			end)
 		end)
 	end
@@ -122,6 +140,7 @@ function Movement.new(identifer): Type.MovementObj
 
 			IsActing = {
 				Dodging = false,
+				Diving = false,
 				WallRunning = false,
 				Climbing = false,
 				IsSprinting = false,
@@ -140,7 +159,10 @@ function Movement.new(identifer): Type.MovementObj
 				Wallrun = {
 					Side = 0,
 					Normal = Vector3.new(0, 0, 0),
-					Stop = "",
+					-- A real no-op, not "": the cancel path checks
+					-- type(entry.Stop) == "function", so a string here made
+					-- tryStop skip the teardown and leave a ghost wallrun.
+					Stop = function() end,
 					_JumpConn = nil,
 					_JumpLV = nil,
 				},
@@ -156,6 +178,13 @@ function Movement.new(identifer): Type.MovementObj
 				Dodge = {
 					Dir = Vector3.zero,
 					Type = "",
+					Speed = 0,
+					Stop = function() end,
+					_CurveConn = nil,
+				},
+
+				Dive = {
+					Dir = Vector3.zero,
 					Speed = 0,
 					Stop = function() end,
 					_CurveConn = nil,
@@ -278,6 +307,11 @@ function Movement:BarTween(infoTable)
 		local Speed = self.InfoTable.Dodge.Speed
 		Utils.StartDodgeCam(Speed, self)
 	end
+
+	if action == "Dive" then
+		local Speed = self.InfoTable.Dive.Speed
+		Utils.StartDodgeCam(Speed, self)
+	end
 end
 
 function Movement:BarTweenStop(infoTable)
@@ -292,10 +326,14 @@ function Movement:BarTweenStop(infoTable)
 
 	if action == "Wallrun" then
 		local side = self.InfoTable.Wallrun.Side
-		Utils.StopWallrunBars(side, self, nil)
+		Utils.StopWallrunBars(side, self)
 	end
 
 	if action == "Dodge" then
+		Utils.RestDodgeCam(self)
+	end
+
+	if action == "Dive" then
 		Utils.RestDodgeCam(self)
 	end
 end
@@ -462,6 +500,13 @@ function Movement:ServerRequest(action,...)
 	end
 end
 
+-- True while a dodge OR a dive owns the rig. Both are "dodge-like": they
+-- take the character's orientation and block the other movement states, so
+-- every gate that used to read IsActing.Dodging reads this instead.
+function Movement:IsDodgeLike(): boolean
+	return self.IsActing.Dodging or self.IsActing.Diving
+end
+
 function Movement:StateChecker (action: string, Ignore: boolean): boolean
 	if not action then
 		warn("[" .. script.Name .. "] - You forgot to add the action for a StateChecker")
@@ -478,7 +523,7 @@ function Movement:StateChecker (action: string, Ignore: boolean): boolean
 		if self.States.IsResting then
 			return true
 		end
-		if not Ignore and self.IsActing.Dodging then
+		if not Ignore and self:IsDodgeLike() then
 			return true
 		end
 	elseif action == "Dive" then
@@ -494,7 +539,7 @@ function Movement:StateChecker (action: string, Ignore: boolean): boolean
 		if not self.States.IsInAir then
 			return true
 		end
-		if not Ignore and self.IsActing.Dodging then
+		if not Ignore and self:IsDodgeLike() then
 			return true
 		end
 	elseif action == "SprintStart" or action == "ExSprintStart" then
@@ -512,7 +557,7 @@ function Movement:StateChecker (action: string, Ignore: boolean): boolean
 		if self.char and (self.char:GetAttribute("IsRagdoll") or self.char:GetAttribute("Stunned")) then
 			return true
 		end
-		if self.IsActing.Dodging then
+		if self:IsDodgeLike() then
 			return true
 		end
 		if self.IsActing.WallRunning then
@@ -558,7 +603,7 @@ function Movement:StateChecker (action: string, Ignore: boolean): boolean
 		if self.IsActing.Climbing then
 			return true
 		end
-		if self.IsActing.Dodging then
+		if self:IsDodgeLike() then
 			return true
 		end
 		if self.IsActing.WallRunning then
@@ -639,6 +684,12 @@ function Movement:CancelConflictingActions(requestedAction: string)
 	if self.IsActing.Dodging and requestedAction ~= "DodgeCancel" then
 		tryStop("Dodge")
 		self.IsActing.Dodging = false
+	end
+	if self.IsActing.Diving then
+		-- The dive is a committed stance: Landed / DoubleJump kill it, and
+		-- so does anything that needs the rig (a dodge, a slide, a wallrun).
+		tryStop("Dive")
+		self.IsActing.Diving = false
 	end
 	if self.IsActing.WallRunning and requestedAction ~= "WallRunStart" and requestedAction ~= "WallRunJump" then
 		-- Wallrun Stop takes an optional reason; default nil is a normal stop

@@ -165,7 +165,11 @@ local function buildLines(char: Model): { { text: string, color: Color3 } }
 	if CONFIG.ShowMovement then
 		if char:GetAttribute("Dodging") then
 			local r = left(char:GetAttribute("DodgeExpire") :: number?)
-			table.insert(lines, { text = if r then "Dodge " .. fmt(r) else "Dodging", color = COLORS.Movement })
+			-- A dive shares the "Dodging" combat attribute with the dash, so
+			-- the server stamps a separate flag to tell the two apart.
+			local diving = char:GetAttribute("Diving") == true
+			local text = if diving then "Diving" elseif r then "Dodge " .. fmt(r) else "Dodging"
+			table.insert(lines, { text = text, color = COLORS.Movement })
 		end
 		if char:GetAttribute("Sprinting") then
 			table.insert(lines, { text = "Sprint", color = COLORS.Idle })

@@ -2,6 +2,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 
 local Events = RS.Events
+local CameraLocks = require(RS.Modules.Movement.Ultils.CameraLocks)
 local MovementEvent: RemoteEvent = Events.Movement
 
 MovementEvent.OnClientEvent:Connect(function(action)
@@ -15,6 +16,7 @@ MovementEvent.OnClientEvent:Connect(function(action)
         if not HRP or not hum then return end
 
         hum.AutoRotate = false
+        CameraLocks.SetNonRotationalLock(true)
 
         local att = HRP:FindFirstChild("HyprAtt") or Instance.new("Attachment")
         att.Name = "HyprAtt"
@@ -50,7 +52,7 @@ MovementEvent.OnClientEvent:Connect(function(action)
 
         task.delay(0.25, function()
             if hum and hum.Parent then
-                hum.AutoRotate = true
+                CameraLocks.SetNonRotationalLock(false)
             end
         end)
     end

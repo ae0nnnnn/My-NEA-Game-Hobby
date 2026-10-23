@@ -7,6 +7,7 @@ local uis = game:GetService("UserInputService")
 
 local Movement = require(RS.Modules.Movement.Objects.Movement)
 local Dodge = require(RS.Modules.Movement.Mechnanics.Dodge)
+local Dive = require(RS.Modules.Movement.Mechnanics.Dive)
 
 local debounce = nil
 
@@ -110,9 +111,7 @@ uis.InputBegan:Connect(function(input,isTyping)
 	local Tool = getEquippedTool(char)
 
 	if input.KeyCode == Enum.KeyCode.Backspace then
-		print("YO, I want to drop a tool")
 		if Tool then 
-			print("Dropping Tool", Tool.Name)
 			InventoryEvent:FireServer("Drop", Tool.Name, 1)
 		end 
 		
@@ -375,18 +374,13 @@ uis.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
 		m1Held = true
 
-		print(moveentobj)
 		if moveentobj == nil then moveentobj = Movement.GetMovementObj(plr) end
-		print(plr)
 
 		if EnemyCheck(enemy) and AirBorneStates[char.Humanoid:GetState()] then
-			print("passed 2")
 			combatEvent:FireServer("Blink", enemy)
 		elseif moveentobj.States.IsCrouching then
-			print("Once i make the backstab logic this is where it woiuld be")
 
 		else
-			print("STandardswong1")
 			combatEvent:FireServer("Swing")
 		end
 
@@ -491,7 +485,7 @@ uis.InputBegan:Connect(function(input, gp)
 		end
 		if moveentobj and moveentobj.States.IsInAir then
 			if not moveentobj:StateChecker("Dive", false) then
-				Dodge.Dive(moveentobj)
+				Dive.Start(moveentobj)
 			end
 			return
 		end
@@ -502,7 +496,6 @@ uis.InputBegan:Connect(function(input, gp)
 			Transform:FireServer("Revert")
 		else
            WeaponsEvent:FireServer("Equip/UnEquip")
-		   print("hell")
 		end
 		
 		

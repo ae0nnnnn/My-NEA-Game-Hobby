@@ -5,6 +5,7 @@ export type MovementObjData = {
 
 	IsActing: { -- Flags for if they are using the movement system
 		Dodging: boolean,
+		Diving: boolean, -- Dive is its own mechanic (Mechnanics/Dive.lua), separate from the dash
 		WallRunning: boolean,
 		Climbing: boolean,
 		IsSprinting: boolean,
@@ -46,8 +47,15 @@ export type MovementObjData = {
 			Dir: Vector3, -- Direction of the dodge (forward, back, left, right and spot)
 			Type: string, -- Type of dodge (standard, airdash,)
 			Speed: number, -- How fast the dodge is going
-			Stop: () -> (),
+			Stop: (reason: string?) -> (), -- reason "Cancel" = aborted, nil = ran out
 			_CurveConn: RBXScriptConnection?, -- Active dodge curve heartbeat (nil when idle)
+		},
+
+		Dive: {
+			Dir: Vector3, -- Flat travel line committed at dive entry
+			Speed: number, -- Current dive speed along the fall line
+			Stop: () -> (),
+			_CurveConn: RBXScriptConnection?, -- Active dive heartbeat (nil when idle)
 		},
 
 		Climb: {
@@ -118,6 +126,7 @@ export type MovementObjData = {
 
 		FlowBonus: number,
 		GlobalSpeedMult:number,
+		MobilityFactor: number, -- 1 / 0.75 / 0.45 combat mobility debuff (Speed.GetMobilityFactor)
 		ChainCount: number,
 		LastChainTime: number,
 
@@ -136,6 +145,7 @@ export type MovementObjMethods = {
 	ServerRequest: (self: MovementObj, action: string, ...any) -> (),
 	StateChecker: (self: MovementObj, action: string, Ignore: boolean) -> boolean,
 	CancelConflictingActions: (self: MovementObj, requestedAction: string) -> (),
+	IsDodgeLike: (self: MovementObj) -> boolean, -- true while dodging OR diving (both take the rig)
 	CleanupOrphanPhysics: (self: MovementObj) -> (),
 	Destroy: (self: MovementObj) -> (),
 	GetAttributeChangedSignal: (self: MovementObj, attributeName: string) -> (),

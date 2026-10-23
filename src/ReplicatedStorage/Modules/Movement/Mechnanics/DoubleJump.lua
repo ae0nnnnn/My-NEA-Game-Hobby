@@ -44,6 +44,20 @@ function DoubleJump.Start(MovementObj: ClientTypes.MovementObj)
 		return
 	end
 
+	-- A dive is a vertical investment: capture its fall speed and committed
+	-- line BEFORE the cancel tears it down, so this double jump can convert
+	-- that vertical investment back into horizontal speed. The rest of the
+	-- dive speed is forfeited.
+	local diveBoost = Vector3.zero
+	if MovementObj.IsActing.Diving then
+		local diveHRP = MovementObj.char:FindFirstChild("HumanoidRootPart")
+		if diveHRP then
+			local diveDir = MovementObj.InfoTable.Dive.Dir
+			local fallSpeed = math.max(0, -(diveHRP :: BasePart).AssemblyLinearVelocity.Y)
+			diveBoost = diveDir * (fallSpeed * MovementData.Data.DiveDoubleJumpConversion)
+		end
+	end
+
 	pcall(function() MovementObj:CancelConflictingActions("DoubleJump") end)
 
 	local D = MovementData.Data
@@ -82,6 +96,11 @@ function DoubleJump.Start(MovementObj: ClientTypes.MovementObj)
 	end
 
 	local flatVel = Vector3.new(HRP.AssemblyLinearVelocity.X, 0, HRP.AssemblyLinearVelocity.Z)
+	-- Cap the converted dive boost so a deep dive cannot launch an absurd burst.
+	local flatRoom = math.max(0, MovementData.Data.DiveMaxSpeed - flatVel.Magnitude)
+	if diveBoost.Magnitude > flatRoom then
+		diveBoost = diveBoost.Unit * flatRoom
+	end
 	local up = Vector3.new(0, SpeedMods.GetJumpSpeed(char, "DoubleJumpPower"), 0)
 
 	-- W held (forward intent) -> forward and up; otherwise -> straight up
@@ -107,7 +126,7 @@ function DoubleJump.Start(MovementObj: ClientTypes.MovementObj)
 	local lv = Instance.new("LinearVelocity")
 	lv.Attachment0 = attachment
 	lv.MaxForce = math.huge
-	lv.VectorVelocity = flatVel + forward + up
+	lv.VectorVelocity = flatVel + diveBoost + forward + up
 	lv.RelativeTo = Enum.ActuatorRelativeTo.World
 	lv.Parent = HRP
 

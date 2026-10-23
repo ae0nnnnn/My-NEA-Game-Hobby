@@ -15,9 +15,6 @@ local Tilt_BOTTOM_HIDDEN_RIGHT = UDim2.new(-1.325, 0, 2, 0)
 local TOP_TILT_NORMAL_RIGHT = UDim2.new(-0.954, 0, -0.671, 0)
 local BOTTOM_TILT_NORMAL_RIGHT = UDim2.new(-0.992, 0, 1.058, 0)
 
-local TOP_HIDDEN = UDim2.new(-0.001, 0, -0.4, 0)
-local BOTTOM_HIDDEN = UDim2.new(-0.034, 0, 1.1, 0)
-
 local Tilt_TOP_HIDDEN_LEFT = UDim2.new(-1.325, 0, -2, 0)
 local Tilt_BOTTOM_HIDDEN_LEFT = UDim2.new(-1.325, 0, 2, 0)
 
@@ -73,43 +70,6 @@ local function ApplyLean(MovementObj: Type.MovementObj, targetRoll: number)
     end)
 end
 
-local function WallJumpBars(side, MovementObj: Type.MovementObj)
-    local hum = MovementObj.char.Humanoid
-    if not MovementObj or not MovementObj.UI or not hum then return end
-    local UItable = MovementObj.UI
-    local Top_tilt = UItable.top_tilt
-    local Bottom_tilt = UItable.bottom_tilt
-    local TOP = UDim2.new(-0.001, 0, -0.987, 0)
-    local BOTTOM = UDim2.new(-0.034, 0, 0.95, 0)
-
-    local _, speedRatio = GetFlowModifiers(MovementObj)
-    local jumpFovTarget = math.clamp(100 * speedRatio, 80, 90)
-
-    local FOVChange: Tween = TS:Create(cam, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { FieldOfView = jumpFovTarget })
-    FOVChange:Play()
-    
-    TS:Create(hum, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { CameraOffset = Vector3.zero }):Play()
-    
-    local top: Tween = TS:Create(Top_tilt, tweenSlide, { Position = TOP, Rotation = 0 })
-    local bottom: Tween = TS:Create(Bottom_tilt, tweenSlide, { Position = BOTTOM, Rotation = 0 })
-    top:Play()
-    bottom:Play()
-    
-    FOVChange.Completed:Connect(function()
-        TS:Create(cam, TweenInfo.new(0.40, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out), { FieldOfView = 70 }):Play()
-    end)
-
-    top.Completed:Connect(function()
-        local finalbarTween: Tween = TS:Create(Top_tilt, tweenSlide, { Position = TOP_HIDDEN, Rotation = 0 })
-        finalbarTween:Play()
-        TS:Create(Bottom_tilt, tweenSlide, { Position = BOTTOM_HIDDEN, Rotation = 0 }):Play()
-        finalbarTween.Completed:Connect(function()
-            Top_tilt.Position = Tilt_TOP_HIDDEN_LEFT
-            Bottom_tilt.Position = Tilt_BOTTOM_HIDDEN_LEFT
-        end)
-    end)    
-end
-
 function Ultils.StartWallrunBars(side: number, MovementObj: Type.MovementObj)
     local hum = MovementObj.char.Humanoid
     if not MovementObj or not MovementObj.UI or not hum then return end
@@ -121,14 +81,14 @@ function Ultils.StartWallrunBars(side: number, MovementObj: Type.MovementObj)
     ApplyLean(MovementObj, math.rad(-side * MovementData.Data.WallRunCamLean))
 
     local momentumRatio, speedRatio = GetFlowModifiers(MovementObj)
-    local targetFov = math.clamp(75 + (20 * momentumRatio) * speedRatio, 70, 78)
-    
+
     local offsetX = -side * (1.2 * speedRatio)
     local offsetY = -0.4 * momentumRatio
     local targetCameraOffset = Vector3.new(offsetX, offsetY, 0)
 
-    TS:Create(cam, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { FieldOfView = targetFov }):Play()
-    
+    -- No FOV change on the wallrun: the punch and the hard reset to 70 both
+    -- fought the sprint FOV, which owns the field of view while running.
+
     local bobDownOffset = Vector3.new(offsetX, offsetY - (0.6 * speedRatio), 0)
     
     local hitBobTween = TS:Create(hum, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { CameraOffset = bobDownOffset })
@@ -148,7 +108,7 @@ function Ultils.StartWallrunBars(side: number, MovementObj: Type.MovementObj)
     end    
 end
 
-function Ultils.StopWallrunBars(side: number, MovementObj: Type.MovementObj, action)
+function Ultils.StopWallrunBars(side: number, MovementObj: Type.MovementObj)
     local hum = MovementObj.char.Humanoid
     if not MovementObj or not MovementObj.UI or not hum then return end
     local UItable = MovementObj.UI
@@ -158,22 +118,14 @@ function Ultils.StopWallrunBars(side: number, MovementObj: Type.MovementObj, act
     -- Ease the roll back to level regardless of stop reason (incl. wall jump).
     ApplyLean(MovementObj, 0)
 
-    if not action then action = "Stop" end
+    TS:Create(hum, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { CameraOffset = Vector3.zero }):Play()
 
-    if action == "Stop" then
-        TS:Create(hum, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { CameraOffset = Vector3.zero }):Play()
-        TS:Create(cam, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { FieldOfView = 70 }):Play()
-
-        if side == 1 then
-            TS:Create(Top_tilt, tweenSlide, { Position = Tilt_TOP_HIDDEN_RIGHT, Rotation = 15 }):Play()
-            TS:Create(Bottom_tilt, tweenSlide, { Position = Tilt_BOTTOM_HIDDEN_RIGHT, Rotation = 15 }):Play()
-        elseif side == -1 then
-            TS:Create(Top_tilt, tweenSlide, { Position = Tilt_TOP_HIDDEN_LEFT, Rotation = -15 }):Play()
-            TS:Create(Bottom_tilt, tweenSlide, { Position = Tilt_BOTTOM_HIDDEN_LEFT, Rotation = -15 }):Play()
-        end
-
-    elseif action == "Jump" then
-        WallJumpBars(side, MovementObj)
+    if side == 1 then
+        TS:Create(Top_tilt, tweenSlide, { Position = Tilt_TOP_HIDDEN_RIGHT, Rotation = 15 }):Play()
+        TS:Create(Bottom_tilt, tweenSlide, { Position = Tilt_BOTTOM_HIDDEN_RIGHT, Rotation = 15 }):Play()
+    elseif side == -1 then
+        TS:Create(Top_tilt, tweenSlide, { Position = Tilt_TOP_HIDDEN_LEFT, Rotation = -15 }):Play()
+        TS:Create(Bottom_tilt, tweenSlide, { Position = Tilt_BOTTOM_HIDDEN_LEFT, Rotation = -15 }):Play()
     end
 end
 

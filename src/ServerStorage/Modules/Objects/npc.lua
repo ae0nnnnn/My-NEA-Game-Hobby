@@ -59,6 +59,12 @@ local ParryModule = require(SSModules.Parrying)
 local DodgeModule = require(RS.Modules.Movement.Mechnanics.Dodge)
 local ModeModule = require(SSModules.Combat.Mode_Module)
 local CombatHelper = require(SSModules.Combat.CombatHelper)
+
+-- NPC feint: chance per attack, cooldown between feints, and how long the
+-- swing runs before it is cut.
+local FEINT_CHANCE = 0.25
+local FEINT_COOLDOWN = 4
+local FEINT_CUT = 0.18
 local Combat_Data = require(SSModules.Combat.Data.CombatData)
 local EquipModule = require(SSModules.Combat.EquipModule)
 local HelpfullModule = require(SSModules.Other.Helpful)
@@ -610,6 +616,23 @@ function npc:Attack()
 	if self.Character:GetAttribute("IsTransforming") then
 		return
 	end
+	-- A FEINT: the swing starts and is cut short, baiting a parry without
+	-- committing to the attack. The cut happens before the swing's HitEnd
+	-- marker, so the Feint flags stay clear and the player's M1 buffer
+	-- survives it - the feint pressures without stealing their attack.
+	-- A flat chance for now; making it read the player's parry habits is
+	-- the obvious next step.
+	local now = os.clock()
+	if now - (self._lastFeint or -99) > FEINT_COOLDOWN and math.random() < FEINT_CHANCE then
+		self._lastFeint = now
+		CombatHelper.Attack(self.Character, self)
+		task.delay(FEINT_CUT, function()
+			if self.Character and self.Character.Parent then
+				CombatHelper.CancelAttack(self.Character, self)
+			end
+		end)
+		return
+	end
 	CombatHelper.Attack(self.Character, self)
 end
 
@@ -677,7 +700,7 @@ function npc:Phase2()
 	if self.Character:GetAttribute("IsTransforming") then
 		return
 	end
-	ModeModule.Mode2(self.Character, self)
+	ModeModule.Mode2(self)
 end
 
 --[=[

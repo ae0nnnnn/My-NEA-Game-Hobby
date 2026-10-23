@@ -4,9 +4,20 @@ local module = {}
 --> also it would allow me to add the different types (Resonator/ Elemental)  though this could aleady be done via thier respective element objs
 
 
-
-
-
+module.LevelDmg = {
+	["Light"] = {
+		6, 6.6, 7.2, 7.8, 8.4, 9, 9.6, 10.2, 10.8, 11.4, 12,
+	},
+	["Med"] = {
+		10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+	},
+	["Heavy"] = {
+		20, 20.5, 21, 21.5, 22, 22.5, 23, 23.5, 24, 24.5, 25,
+	},
+	["Fist"] = {
+		10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+	},
+}
 
 local info = {
 	["Fists"] = {

@@ -1,15 +1,18 @@
 local AccessoriesManager = {}
 local RS = game:GetService("ReplicatedStorage")
 local InsertService = game:GetService("InsertService")
+local Players = game:GetService("Players")
 local SS = game:GetService("ServerStorage")
+local ServerStorage = game:GetService("ServerStorage")
 local ServerTypes = require(SS.Modules.ServerTypes)
 local ItemInfo = require(SS.Modules.Dictionaries.ItemInfo)
+local RaceInfo = require(SS.Modules.Dictionaries.RaceInfo)
 local Models = RS.Models
 local Welds = RS.Welds
 local Events = RS.Events
 local Tool_Folder = RS.Tools
 
-local AccessoriesFolder = Models.Items.Accessories
+local AccessoriesFolder: Folder = Models.Items.Accessories
 local AccessoriesTools = Tool_Folder.Items.Accessories
 local AccessoryAnimations = RS.Animations.Accessories
 local WeldsFolder = Welds.Accessories
@@ -17,11 +20,26 @@ local WeldsFolder = Welds.Accessories
 local AcessoryWelds = {}
 local AccessoryAnims = {}
 
+-- Race-accessory problems (missing model / missing weld / malformed slot /
+-- slot with no body part) are reported ONCE per item per session. Without this
+-- a missing asset warns on every character load, which buries the log.
+local warnedRaceIssues: { [string]: true } = {}
+
+local function warnRaceIssueOnce(key: string, message: string)
+	if warnedRaceIssues[key] then
+		return
+	end
+	warnedRaceIssues[key] = true
+	warn(message)
+end
+
 local AccessoryEvent = Events.AccessoryEvent
 
 --[local Functions]--
 local function GetAccessory(accessoryName)
-	if not accessoryName then return nil end
+	if not accessoryName then
+		return nil
+	end
 	local accessory = AccessoriesFolder:FindFirstChild(accessoryName) --- This gets the accessory from ReplicatedStorage
 	if accessory then
 		return accessory:Clone() -- Clone the accessory to give each player their own copy
@@ -59,11 +77,12 @@ local function RequestHair(ID: number): number?
 end
 
 local function ReturnAccessory(char, plr: Player, OldAccessory)
-	if not OldAccessory then return end
-    local accssoryType = ItemInfo.getStats(OldAccessory.Name).EquipSlot  or  OldAccessory:GetAttribute("AccessoryType") -- This checks what type of accessory it is (Hat, face, torso , Legs, Rings Artefacts etc)
+	if not OldAccessory then
+		return
+	end
+	local accssoryType = ItemInfo.getStats(OldAccessory.Name).EquipSlot or OldAccessory:GetAttribute("AccessoryType") -- This checks what type of accessory it is (Hat, face, torso , Legs, Rings Artefacts etc)
 	OldAccessory:Destroy()
 
-	
 	if AcessoryWelds[plr] and AcessoryWelds[plr][accssoryType] then
 		AcessoryWelds[plr][accssoryType].Part1 = nil
 	end
@@ -173,7 +192,167 @@ function AccessoriesManager.UnequipAccessory(char, accessoryName) -- This is the
 	AccessoryEvent:FireClient(plr, "RefreshAnimations") -- Same thing as before
 end
 
-function AccessoriesManager.LoadRaceAcessories(PLR: ServerTypes.PLR) end
+-- Race accessories are cosmetic body geometry (horns, ears, tail) and are bare
+-- MeshParts, not Accessory instances. They live in their own folder so the
+-- equipped-accessory system - which expects Accessory instances under
+-- char.Accessories - never sees them.
+--
+-- Physics is left at the asset's defaults, exactly like the equipped-accessory
+-- path in this module. Stripping mass off the parts bought nothing: the
+-- wallrun force budget is already mass-normalised (MaxAxesForce scales with
+-- AssemblyMass, so the acceleration cap is constant) and the knockback impulse
+-- is already mass-scaled, so assembly mass does not change how the character
+-- moves.
+
+function AccessoriesManager.LoadRaceAcessories(PLR: ServerTypes.PLR)
+	if not PLR then
+		return
+	end
+	local char = PLR.Character
+	local plr = Players:GetPlayerFromCharacter(char)
+	local Race = PLR.Data.Sub_Race
+	if not Race or Race == "..." or Race == "" or not char then
+		return
+	end
+
+	-- RaceInfo is keyed by SPECIES; the anomaly overlay is resolved by base
+	-- race when the character carries the IsAnomaly flag.
+	local info = RaceInfo.GetRaceInfo(Race, PLR.Data.IsAnomaly)
+	if not info then
+		warnRaceIssueOnce(
+			"norace:" .. tostring(Race),
+			string.format(
+				"[Accessories] no RaceInfo entry for species %q - skipping race accessories",
+				tostring(Race)
+			)
+		)
+		return
+	end
+
+	if not AcessoryWelds[plr] then
+		AcessoryWelds[plr] = {}
+	end
+	if not AcessoryWelds[plr].Race then
+		AcessoryWelds[plr].Race = {}
+	end
+
+	for PartName in pairs(info.PhysicalTraits) do
+		if not AcessoryWelds[plr].Race[PartName] then
+			AcessoryWelds[plr].Race[PartName] = {}
+		end
+	end
+
+	-- Race cosmetics live in their own folder so the equipped-accessory system
+	-- (which expects Accessory instances under char.Accessories) stays clean.
+	local raceFolder = char:FindFirstChild("RaceAccessories")
+	if not raceFolder then
+		raceFolder = Instance.new("Folder")
+		raceFolder.Name = "RaceAccessories"
+		raceFolder.Parent = char
+	end
+	local raceWelds = raceFolder:FindFirstChild("Welds")
+	if not raceWelds then
+		raceWelds = Instance.new("Folder")
+		raceWelds.Name = "Welds"
+		raceWelds.Parent = raceFolder
+	end
+
+	for PartName, Items in pairs(info.PhysicalTraits) do
+		-- A malformed race entry (e.g. PhysicalTraits = { "None" }) used to make
+		-- pairs() below receive a string and throw mid-character-load.
+		if type(Items) ~= "table" then
+			warnRaceIssueOnce(
+				"malformed:" .. tostring(Race) .. ":" .. tostring(PartName),
+				string.format(
+					"[Accessories] race %q has a malformed PhysicalTraits.%s (expected a table, got %s) - skipping",
+					tostring(Race), tostring(PartName), typeof(Items)
+				)
+			)
+			continue
+		end
+
+		for _, Item in pairs(Items) do
+			if Item == "None" then
+				continue
+			end
+
+			local modelTemplate = AccessoriesFolder:FindFirstChild(Item, true)
+			if not modelTemplate then
+				warnRaceIssueOnce(
+					"model:" .. tostring(Item),
+					string.format(
+						"[Accessories] race %q references accessory %q but RS.Models.Items.Accessories has no such model - skipping",
+						tostring(Race), tostring(Item)
+					)
+				)
+				continue
+			end
+
+			local weldTemplate = WeldsFolder:FindFirstChild(Item, true)
+			if not weldTemplate then
+				warnRaceIssueOnce(
+					"weld:" .. tostring(Item),
+					string.format(
+						"[Accessories] accessory %q has no matching weld in RS.Welds.Accessories - skipping",
+						tostring(Item)
+					)
+				)
+				continue
+			end
+
+			-- Body part slots are the R6 part names ("Head", "Torso"). A slot with
+			-- no matching part on the character (e.g. "Extras") cannot be welded.
+			local bodyPart = char[PartName]
+			if not bodyPart then
+				warnRaceIssueOnce(
+					"part:" .. tostring(PartName) .. ":" .. tostring(Item),
+					string.format(
+						"[Accessories] character has no body part %q to attach %q to - skipping",
+						tostring(PartName), tostring(Item)
+					)
+				)
+				continue
+			end
+
+			local model = modelTemplate:Clone()
+
+			-- Motor6D.Part1 is a BasePart property, so the engine rejects an
+			-- assignment of anything else ("Unable to cast to BasePart"). The
+			-- race assets are bare MeshParts: the template can BE the part to
+			-- weld - there is no Handle and no child to search for.
+			local attachPart: BasePart? = nil
+			if model:IsA("BasePart") then
+				attachPart = model :: BasePart
+			else
+				attachPart = model:FindFirstChildWhichIsA("BasePart")
+				local handle = model:FindFirstChild("Handle")
+				if handle and handle:IsA("BasePart") then
+					attachPart = handle :: BasePart
+				end
+			end
+			if not attachPart then
+				warnRaceIssueOnce(
+					"nobasepart:" .. tostring(Item),
+					string.format(
+						"[Accessories] accessory %q has no BasePart to weld to - skipping",
+						tostring(Item)
+					)
+				)
+				continue
+			end
+
+			local weld: Motor6D = weldTemplate:Clone()
+
+			model.Parent = raceFolder
+			weld.Parent = raceWelds
+			weld.Part0 = bodyPart
+			weld.Part1 = attachPart
+			weld.C0 = weldTemplate.C0
+
+			table.insert(AcessoryWelds[plr].Race[PartName], weld)
+		end
+	end
+end
 
 function AccessoriesManager.cleanup(plr) -- Cleans up the welds when the player leaves
 	if AcessoryWelds[plr] then
@@ -225,6 +404,7 @@ end
             ["Artefacts"] = WeldObject,
             ["Rings"] = WeldObject
             ["Collar"] = WeldObject
+			[Race]
         }
     }
 ]]
