@@ -646,6 +646,26 @@ Hum.StateChanged:Connect(function(_, newState) -- other state stuff
 		end
 		object.IsActing.Climbing = false
 		climbBusy = false
+
+		-- FLOW LANDING (pipeline step 3): store landing momentum into the
+		-- flow, briefly boost CurrentSpeed and restore sprint after the
+		-- grace period. Runs AFTER the dive teardown so a dive's killed
+		-- velocity is what gets stored -- the pre-zero 100+ fall would be a
+		-- railgun the moment a consumer applies StoredVelocity.
+		local landRoot = object.char and object.char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local fallVelocity = if landRoot then math.max(0, -landRoot.AssemblyLinearVelocity.Y) else 0
+		FlowManager.OnLanding(object, function()
+			if object.IsActing.IsEXSprinting then
+				object.IsActing.IsSprinting = false
+				Sprint.NormalToggle(object)
+
+				object.IsActing.IsEXSprinting = false
+				Sprint.ExToggle(object)
+			else
+				object.IsActing.IsSprinting = false
+				Sprint.NormalToggle(object)
+			end
+		end, fallVelocity)
 	end
 end)
 

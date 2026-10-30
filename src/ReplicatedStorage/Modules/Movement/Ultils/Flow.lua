@@ -62,6 +62,10 @@ local Config = {
     WallRunMomentumRamp = 0.6,          
     WallRunMomentumEntry = 0,           
     
+    -- Chain window: OnMechanicJump only increments while the previous event
+    -- is younger than this, so an older ChainCount is stale by definition.
+    ChainExpiry = 1.5,
+
     FlowDebug = false,
 }
 
@@ -155,6 +159,15 @@ function FlowManager.StartSpeedLerp(MovementObj: ClientTypes.MovementObj)
             flow.FlowBonus = math.max(1.0, flow.FlowBonus * (Config.FlowBonusDecay ^ dt))
         end
 
+        -- CHAIN EXPIRY (ResetChain's wiring): the increment window alone left
+        -- ChainCount stale forever, so the SECOND event after a quiet spell
+        -- re-materialised a full bonus. The count dies with the window; the
+        -- bonus itself is never snapped here -- FlowBonusDecay glides it
+        -- home (a snap would drop earned speed in a single frame mid-idle).
+        if flow.ChainCount > 0 and (os.clock() - flow.LastChainTime) > Config.ChainExpiry then
+            FlowManager.ResetChain(MovementObj)
+        end
+
         -- CLIENT -> SERVER FLOW SYNC: push the live flow bonus so the server can
         -- restore mobility with it (ResetMobility). Throttled: only on meaningful
         -- change or at most every 0.25s. Never fired on the server itself.
@@ -202,9 +215,15 @@ function FlowManager.StartSpeedLerp(MovementObj: ClientTypes.MovementObj)
         -- so the getters' combat factor would only land at the NEXT action
         -- boundary. Detect the flip and re-derive the target for the active
         -- state -- idempotent, because the getters are the only speed source
-        -- (no ratio math, no double-application path). Slides and dodges own
-        -- their own speed loops, so they are guarded out.
-        if not MovementObj.States.ISSliding and not MovementObj:IsDodgeLike() then
+        -- (no ratio math, no double-application path). Slides, dodges and
+        -- wallruns own their speed, so they are guarded out -- a wallrun's
+        -- target IS its entry speed (OnWallRunStart), a flip must not stomp
+        -- it with a walk/sprint getter mid-run.
+        if
+            not MovementObj.States.ISSliding
+            and not MovementObj:IsDodgeLike()
+            and not MovementObj.IsActing.WallRunning
+        then
             local mobilityFactor = SpeedModule.GetMobilityFactor(char)
             if mobilityFactor ~= flow.MobilityFactor then
                 flow.MobilityFactor = mobilityFactor
@@ -383,7 +402,18 @@ function FlowManager.OnWallRunStart(MovementObj: ClientTypes.MovementObj, wallru
     end
 
     local speedMult = wasSprinting and Config.SprintToWallRunBonus or 1.0
-    return wallrunSpeed * speedMult
+    local finalSpeed = wallrunSpeed * speedMult
+
+    -- STRUCTURAL (step 2): the run owns its speed, so it also owns the flow's
+    -- target while it lives. Targeting used to stay at the pre-run walk/sprint
+    -- value: CurrentSpeed lerped at the wrong state for the whole run and the
+    -- live getter had no wallrun speed to scale, so the momentum ramp and the
+    -- chain bonus never reached the run.
+    FlowManager.SetTargetSpeed(MovementObj, finalSpeed)
+    flow.BaseSpeed = finalSpeed
+    flow.CurrentSpeed = finalSpeed
+
+    return finalSpeed
 end
 
 function FlowManager.OnWallRunEnd(MovementObj: ClientTypes.MovementObj, onSprintRestore: () -> ())
@@ -397,6 +427,20 @@ function FlowManager.OnWallRunEnd(MovementObj: ClientTypes.MovementObj, onSprint
     flow.IsTransitioning = false
     flow.WallRunElapsed = 0
     FlowManager.StoreVelocity(MovementObj, Config.WallRunToSprintCarry)
+
+    -- Hand the target back: the run owned it while it lived (OnWallRunStart).
+    -- State-aware like the re-derive -- sprint flags may still be lit from
+    -- entry, and the restore below upgrades to sprint 0.05s later anyway.
+    -- CurrentSpeed is NOT snapped: the grounded lerp glides it off run speed.
+    local walkSpeed = SpeedModule.GetMovementSpeed(char, "WalkSpeed", "Walk") or MovementData.Data.WalkSpeed
+    local targetSpeed = walkSpeed
+    if MovementObj.IsActing.IsEXSprinting then
+        targetSpeed = SpeedModule.GetMovementSpeed(char, "ExSprintSpeed", "Sprint") or walkSpeed
+    elseif MovementObj.IsActing.IsSprinting then
+        targetSpeed = SpeedModule.GetMovementSpeed(char, "SprintSpeed", "Sprint") or walkSpeed
+    end
+    FlowManager.SetTargetSpeed(MovementObj, targetSpeed)
+    flow.BaseSpeed = targetSpeed
 
     task.delay(Config.SprintRestoreDelay, function()
         if FlowManager.ShouldRestoreSprint(MovementObj) then
@@ -431,6 +475,19 @@ function FlowManager.OnSlideEnd(MovementObj: ClientTypes.MovementObj, onSprintRe
 
     flow.IsTransitioning = false
 
+    -- Hand the target back (the documented slide gap: TargetSpeed/BaseSpeed
+    -- used to stay stale after a slide). Normalize to the live state;
+    -- CurrentSpeed is left to the grounded lerp.
+    local walkSpeed = SpeedModule.GetMovementSpeed(char, "WalkSpeed", "Walk") or MovementData.Data.WalkSpeed
+    local targetSpeed = walkSpeed
+    if MovementObj.IsActing.IsEXSprinting then
+        targetSpeed = SpeedModule.GetMovementSpeed(char, "ExSprintSpeed", "Sprint") or walkSpeed
+    elseif MovementObj.IsActing.IsSprinting then
+        targetSpeed = SpeedModule.GetMovementSpeed(char, "SprintSpeed", "Sprint") or walkSpeed
+    end
+    FlowManager.SetTargetSpeed(MovementObj, targetSpeed)
+    flow.BaseSpeed = targetSpeed
+
     task.delay(Config.SprintRestoreDelay, function()
         if FlowManager.ShouldRestoreSprint(MovementObj) then
             if hum.MoveDirection.Magnitude > 0 then
@@ -451,9 +508,13 @@ function FlowManager.OnCrouchStart(MovementObj: ClientTypes.MovementObj, retain:
     flow.Momentum = math.min(flow.MaxMomentum, flow.Momentum * keep)
     flow.FlowBonus = 1.0
     flow.ChainCount = 0
-    flow.TargetSpeed = MovementData.Data.CrouchSpeed
-    flow.BaseSpeed = MovementData.Data.CrouchSpeed
-    flow.CurrentSpeed = MovementData.Data.CrouchSpeed
+    -- AGL/mobility SCALED crouch speed: the heartbeat writes the getter, so
+    -- the raw knob here was a second, different number for one state.
+    local crouchSpeed = SpeedModule.GetMovementSpeed(char, "CrouchSpeed", "Crouch")
+        or MovementData.Data.CrouchSpeed
+    flow.TargetSpeed = crouchSpeed
+    flow.BaseSpeed = crouchSpeed
+    flow.CurrentSpeed = crouchSpeed
 end
 
 function FlowManager.OnCrouchEnd(MovementObj: ClientTypes.MovementObj, walkSpeed: number?)
@@ -622,12 +683,16 @@ function FlowManager.GetChainCount(MovementObj: ClientTypes.MovementObj): number
     return flow and flow.ChainCount or 0
 end
 
+--- Reset the chain SLOT (the count). The bonus is deliberately NOT snapped:
+--- FlowBonusDecay glides FlowBonus home, and a hard snap would drop earned
+--- speed in a single frame mid-idle (the heartbeat calls this on expiry).
+--- A future combo mechanic that needs an immediate wipe can zero
+--- flow.FlowBonus itself.
 function FlowManager.ResetChain(MovementObj: ClientTypes.MovementObj)
     local flow = ActiveFlows[MovementObj]
     if not flow then return end
 
     flow.ChainCount = 0
-    flow.FlowBonus = 1.0
 end
 
 function FlowManager.SetTargetSpeed(MovementObj: ClientTypes.MovementObj, speed: number)

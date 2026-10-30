@@ -20,7 +20,6 @@ export type DataSet = {
 	--// Dodge
 	DodgeSpeed: number,
 	MaxDodgeSpeed: number,
-	DodgeDuration: number,
 	SpotDodgeDuration: number,
 	DodgeCooldown: number,
 	DodgeCancelCooldown: number,
@@ -158,15 +157,22 @@ local DataTable: DataSet = {
 	--// Dodge (retuned 2026-09-30: old peaks ran ~2x over the 10 → 14.5 target)
 	DodgeSpeed = 40,
 	MaxDodgeSpeed = 65,
-	DodgeDuration = 0.25,
 	-- Spot has no mover; this is stopDur only. 0.40 = parry-window parity and
-	-- matches the 24f spot anim (locked 2026-10-18). DodgeDuration (0.25) stays
-	-- the ground directional early-clear budget.
+	-- matches the 24f spot anim (locked 2026-10-18). There is deliberately no
+	-- ground state window here anymore (DodgeDuration deleted 2026-10-23): the
+	-- state follows the mover via budgetWindow = totalDur, never its own number.
 	SpotDodgeDuration = 0.40,
 	DodgeCooldown = 0.55,
 	DodgeCancelCooldown = 0.5,
 	AirDodgeMultiplier = 1.15,
-	AirDodgeDuration = 0.45,
+	-- 0.45 -> 0.40 -> 0.30 (2026-10-23, user playtest: air dodges should be
+	-- SHORTER than ground). stopDur = AirDodgeDuration + 0.04, so 0.30 gives a
+	-- 0.34s (~20f) window vs ground 0.40 (24f): less time committed while the
+	-- 1.15 peak keeps reach ~= a ground dodge (0.34 x 1.15 = 0.39 vs 0.40).
+	-- Do NOT shorten reach via AirDodgeMultiplier instead -- that makes air
+	-- both shorter and weaker than ground. State follows via budgetWindow =
+	-- totalDur (state == mover by construction).
+	AirDodgeDuration = 0.30,
 	AirDodgeBonusMultiplier = 1.5,
 	AirDodgeBonusWindow = 1.0,
 	AirDodgeCamPitchAngle = 90,

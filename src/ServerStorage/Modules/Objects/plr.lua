@@ -197,7 +197,7 @@ end
 
 local function SetupStates(plr: PLR)
 	local char = plr.Character
-	char:SetAttribute("CurrentWeapon", "Fists") -- I would replace this with the players's weapon in .Data when i add non movesert restricted weapons
+	char:SetAttribute("CurrentWeapon", "Bare_Fists") -- I would replace this with the players's weapon in .Data when i add non movesert restricted weapons
 	char:SetAttribute("Element", plr.Element.Name)
 	char:SetAttribute("InCombat", false)
 	char:SetAttribute("MF", 0)
@@ -295,7 +295,7 @@ function plr.new(Player: Player, Slot: string): PLR
 		local ElementModule = require(SSModules.Element[target])
 		self.Element = ElementModule.new()
 	else
-		target = "Astral"
+		target = "Time"
 		local ElementModule = require(SSModules.Element[target])
 		self.Element = ElementModule.new()
 	end

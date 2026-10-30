@@ -175,7 +175,13 @@ function module.ResetMobility(char)
 	local sprintAction = sprinting and "Sprint" or "Walk"
 
 	hum.WalkSpeed = (SpeedMods.GetMovementSpeed(char, sprintKey, sprintAction) or hum.WalkSpeed) * flowBonus * globalMult
-	hum.JumpHeight = (SpeedMods.GetJumpSpeed(char, "JumpHeight") or hum.JumpHeight) * flowBonus * globalMult
+	-- Normal Roblox jump stays at the StarterPlayer DEFAULT (user call
+	-- 2026-10-26): no AGL curve, no flow bonus, no globalMult on the humanoid
+	-- jump. This write is also the RESTORE path after block/parry/combat set
+	-- JumpHeight = 0, so it must keep assigning the default explicitly (same
+	-- convention as StunHandlerV2). Custom impulses -- double jump, wall jump,
+	-- wall bounce, vault -- still scale through GetJumpSpeed.
+	hum.JumpHeight = MovementData.Data.JumpHeight
 end
 
 function module.GetGlobalSpeedMult(char)

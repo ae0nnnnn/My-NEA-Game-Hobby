@@ -1,2 +1,9 @@
 
 graphify-out/
+
+# Machine-local OpenCode config (scopes the roblox-studio MCP to this project
+# so home-directory sessions never race for the single bridge port)
+/opencode.json
+
+# AGENTS.md is agent-local workspace config (opencode/rag instructions); not project source
+AGENTS.md

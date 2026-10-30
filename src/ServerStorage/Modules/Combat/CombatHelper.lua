@@ -55,6 +55,7 @@ function module.Attack(char, npc)
 	end
 
 	local RevengeFlag = char:GetAttribute("CanRevenge")
+	print("SWING")
 
 	if RevengeFlag then
 		print("I crave revenge")
@@ -126,9 +127,22 @@ function module.Attack(char, npc)
 	local swingFade = WeaponStats.SwingFade
 	local SpeedMods = require(RS.Modules.Movement.Ultils.Speed)
 	local attackSpeed = SpeedMods.GetAttackSpeed(char)
-	if attackSpeed < 0.08 then attackSpeed = 0.08 end
+	-- FLOW CHAIN (step 4): the swing snapshots the flow's chain bonus at
+	-- windup -- chained movement pays into offense. Players read the
+	-- client-synced bonus, NPCs their server Flow (Helpful's char resolver).
+	attackSpeed *= HelpfullModule.GetCharFlowBonus(char)
+	if attackSpeed < 0.08 then
+		attackSpeed = 0.08
+	end
 	if swingReset / attackSpeed < 0.08 then
-		warn(string.format("[CombatHelper] SwingReset too low: %s %.3f / speed %.3f", currentWeapon, swingReset, attackSpeed))
+		warn(
+			string.format(
+				"[CombatHelper] SwingReset too low: %s %.3f / speed %.3f",
+				currentWeapon,
+				swingReset,
+				attackSpeed
+			)
+		)
 	end
 
 	-- StatesViewer stamps (display-only, tick() base). HitEnd is extracted
@@ -154,7 +168,13 @@ function module.Attack(char, npc)
 			end
 			char:SetAttribute("AttackExpire", tick() + swingDur + recovery)
 		else
-			warn(string.format("[StatesViewer] no HitEnd/Length for %s combo %s", tostring(currentWeapon), tostring(char:GetAttribute("Combo"))))
+			warn(
+				string.format(
+					"[StatesViewer] no HitEnd/Length for %s combo %s",
+					tostring(currentWeapon),
+					tostring(char:GetAttribute("Combo"))
+				)
+			)
 		end
 	end
 
@@ -171,7 +191,8 @@ function module.Attack(char, npc)
 
 	-- Capture connections in locals so each handler always disconnects itself,
 	-- not whatever the shared table holds at the time of firing (stale closure fix)
-	local hitStartConn, hitEndConn,windupConn
+	local hitStartConn, hitEndConn, windupConn
+	print("OOO")
 
 	local function cleanupSwing()
 		if hitStartConn then
@@ -341,9 +362,11 @@ function module.CancelAttack(char, npc)
 
 	char:SetAttribute("Attacking", false)
 	char:SetAttribute("Swing", false)
-	-- The buffered M1 deliberately SURVIVES here: this is the feint path, and
-	-- a feint is supposed to pressure the opponent without eating their
-	-- attack. Only an interrupt that takes the character over clears it.
+	-- The feint cuts the swing AND eats the buffered M1: if the queued attack
+	-- survived, the player would swing straight after the feint, which defeats
+	-- the point of feinting. (Interrupts that take the character over clear
+	-- the queue separately, in their own paths.)
+	module.ClearSwingQueue(Identifier)
 	ServerCombatModule.stopAnims(hum)
 	-- Kill pending marker connections now: Stopped -> cleanupSwing is async,
 	-- and a Windup marker firing between stopAnims and Stopped would play
@@ -434,7 +457,7 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 	local RevengeAnim = hum.Animator:LoadAnimation(WeaponsAnimations[currentWeapon].Combat.RevengeCounter)
 	RevengeAnim:Play()
 
-	VFX_Event:FireAllClients("HyprIndicator",char, HRP.CFrame)
+	VFX_Event:FireAllClients("HyprIndicator", char, HRP.CFrame)
 
 	local REVENGE_CLOSE_DIST = 3.5
 
@@ -507,7 +530,9 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 		-- revenger stays iframe'd through dash + hitbox so third-party can't steal the trade; victim stays hittable for hypr-parry (cleared above)
 		task.delay(0.35, function()
 			if RevengeHitbox then
-				pcall(function() RevengeHitbox:Stop() end)
+				pcall(function()
+					RevengeHitbox:Stop()
+				end)
 				RevengeHitbox = nil
 			end
 			char:SetAttribute("Attacking", false)
@@ -524,18 +549,26 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 		local markerConn: RBXScriptConnection? = nil
 		local created = false
 		local function doCreate()
-			if created then return end
+			if created then
+				return
+			end
 			created = true
-			if markerConn then markerConn:Disconnect() end
+			if markerConn then
+				markerConn:Disconnect()
+			end
 			createRevengeHitboxAtMarker()
 		end
 		markerConn = RevengeAnim:GetMarkerReachedSignal("CastHitBox"):Connect(doCreate)
 		task.delay(0.12, function()
-			if not created then doCreate() end
+			if not created then
+				doCreate()
+			end
 		end)
 		RevengeAnim.Stopped:Connect(function()
 			task.wait(0.05)
-			if not created then doCreate() end
+			if not created then
+				doCreate()
+			end
 		end)
 	end
 
@@ -546,16 +579,22 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 			HelpfullModule.ResetMobility(char)
 			char:SetAttribute("Attacking", false)
 			char:SetAttribute("Iframes", false)
-			if tag then tag:Destroy() end
+			if tag then
+				tag:Destroy()
+			end
 			return
 		end
 
 		local REVENGE_DUR = math.clamp(initDist / 30, 0.08, 0.25)
 
-		pcall(function() HRP:SetNetworkOwner(nil) end)
+		pcall(function()
+			HRP:SetNetworkOwner(nil)
+		end)
 		task.delay(0.35, function()
 			if HRP.Parent and plr and plr.Parent then
-				pcall(function() HRP:SetNetworkOwner(plr) end)
+				pcall(function()
+					HRP:SetNetworkOwner(plr)
+				end)
 			end
 		end)
 
@@ -566,7 +605,9 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 		local conn: RBXScriptConnection? = nil
 		conn = RunService.Heartbeat:Connect(function()
 			if not echar.Parent or not EHRP.Parent or not char.Parent or not HRP.Parent then
-				if conn then conn:Disconnect() end
+				if conn then
+					conn:Disconnect()
+				end
 				restoreCollide()
 				return
 			end
@@ -574,13 +615,17 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 			local alpha = math.clamp(elapsed / REVENGE_DUR, 0, 1)
 			local eased = 1 - (1 - alpha) ^ 2
 			if alpha >= 1 then
-				if conn then conn:Disconnect() end
+				if conn then
+					conn:Disconnect()
+				end
 				HRP.CFrame = targetCF
 				if (HRP.Position - EHRP.Position).Magnitude > 40 then
 					restoreCollide()
 					char:SetAttribute("Attacking", false)
 					char:SetAttribute("Iframes", false)
-					if tag then tag:Destroy() end
+					if tag then
+						tag:Destroy()
+					end
 					return
 				end
 				TriggerRevengeHitbox()
@@ -590,7 +635,6 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 		end)
 	end
 end
-
 
 function module.Blink(char, npc, target)
 	local plr = Players:GetPlayerFromCharacter(char)
@@ -690,8 +734,6 @@ function module.UpperCut(char, npc)
 
 	IntentService.SetIntent(char, npc, "UpperCut")
 end
-
-
 
 function module.CleanupForPlayer(identifier)
 	if Connections[identifier] then

@@ -6,7 +6,7 @@ local RSModules = RS.Modules
 local ClientTypes = require(RSModules.ClientTypes)
 local FlowManager = require(RSModules.Movement.Ultils.Flow)
 local MovementData = require(RSModules.Movement.Data)
-local AnimationsFolder = RSModules.Movement.Objects.Movement.Animations
+local AnimationsFolder = RS.Animations
 
 local Debounce = {}
 local EX_Debounce = {}
@@ -57,9 +57,9 @@ local function selectionSprintAnim(MovementObj: ClientTypes.MovementObj)
 
 	if char:GetAttribute("Equipped") == true then
 		if char:GetAttribute("InCombat") and char:GetAttribute("IsLow") then
-			Target = AnimationsFolder.Weapons[char:GetAttribute("CurrentWeapon")].IsLow.Sprint
+			Target = AnimationsFolder.Weapons[char:GetAttribute("CurrentWeapon")].Movement.WalkCycles.IsLow.Sprint
 		else
-			Target = AnimationsFolder.Weapons[char:GetAttribute("CurrentWeapon")].Sprint
+			Target = AnimationsFolder.Weapons[char:GetAttribute("CurrentWeapon")].Movement.WalkCycles.Normal.Sprint
 		end
 	elseif char:GetAttribute("InCombat") and char:GetAttribute("IsLow") then
 		Target = AnimationsFolder.IsLow.Sprint
@@ -77,6 +77,12 @@ function Sprinting.ForceStopAllSprinting(MovementObj: ClientTypes.MovementObj)
 
 	MovementObj.IsActing.IsSprinting = false
 	MovementObj.IsActing.IsEXSprinting = false
+
+	-- SPRINT-CANCEL (step 4): a deliberate stop kills the restore intent, so
+	-- an action ending inside the 0.35s memory window cannot ghost-sprint
+	-- after the player (or the server) already said no. W-release lands here
+	-- via NormalToggle; server StopSprint lands here directly.
+	FlowManager.ClearIntent(MovementObj)
 
 	if Hum and ResetSpeedCheck(MovementObj) then
 		FlowManager.OnSprintStop(MovementObj, SpeedMods.GetMovementSpeed(char, "WalkSpeed", "Walk"))

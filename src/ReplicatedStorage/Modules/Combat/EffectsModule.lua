@@ -294,7 +294,10 @@ function module.AfterImage(char, anim, type, overrideCF)
 			local BlinkCycles = 3
 			local BlinkStepDuration = 0.07
 
-			local DodgeDuration = 0.25
+			-- Afterimage spawn window tracks the dodge's full travel (cruise
+			-- 0.15 + decay 0.25 = 0.40), not the old 0.25 early-clear value —
+			-- the trail should cover the whole dash the state now covers.
+			local DodgeDuration = 0.40
 			local CloneInterval = 0.04
 			local CloneCount = math.max(1, math.floor(DodgeDuration / CloneInterval))
 

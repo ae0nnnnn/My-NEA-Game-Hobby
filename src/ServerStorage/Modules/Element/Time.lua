@@ -66,7 +66,7 @@ function Time.new(): TimeObject
 			Name = "Time" :: "Time",
 			Data = {
 				Dodges = 0,
-				Mode1Weapon = "DrakeFang",
+				Mode1Weapon = "Wyvern",
 				Mode2Weapon = "TwinSpears",
 				Mode2Callout = "...",
 				Dialogue = {
@@ -242,6 +242,11 @@ function Time:Mode2Init(char: Model)
 	local hl3 = hl1:Clone()
 	hl3.Parent = RS
 
+	local temp = RS.Effects.Combat:FindFirstChild("Glitch",true)
+	local Effect1 = temp:Clone() ::Instance
+	local effect2 = temp:Clone() ::Instance
+	local effect3 = temp:Clone() ::Instance
+
 	task.spawn(function()
 		while char do
 			local part1 = pickpart()
@@ -257,8 +262,11 @@ function Time:Mode2Init(char: Model)
 			end
 
 			hl1.Adornee = part1
+			Effect1.Parent = part1
 			hl2.Adornee = part2
+			effect2.Parent = part2
 			hl3.Adornee = part3
+			effect3.Parent = part3
 
 			local rng = Random.new()
 			local waitTime = rng:NextNumber(0.05, 0.1)

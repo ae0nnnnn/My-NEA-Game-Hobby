@@ -25,6 +25,7 @@ local Models = RS.Models
 local WeaponsModels = Models.Weapons
 local WeaponsWeld = RS.Welds.Weapons
 local WeaponsAnimations = RS.Animations.Weapons
+local ElementAnims = RS.Animations.Element
 local TransformConnections = {}
 
 
@@ -92,7 +93,7 @@ function module.Mode1(obj : ServerTypes.PLR | ServerTypes.NPC)
 	local elemObj = obj.Element
 	local elementStats = ElementInfo.getStats(element)
 	local newWeapon = ((obj and (obj::ServerTypes.PLR).Data and (obj::ServerTypes.PLR).Data.VesselInfo and (obj::ServerTypes.PLR).Data.VesselInfo.WeaponMod) or (elemObj and elemObj.Data and elemObj.Data.Mode1Weapon) or elementStats.Mode1)
-	TransformAnims[Identifier] = hum.Animator:LoadAnimation(WeaponsAnimations.Transformations[element].Mode1)
+	TransformAnims[Identifier] = hum.Animator:LoadAnimation(ElementAnims[element].Mode1)
 	rootPart.Anchored = true
 	TransformAnims[Identifier]:Play() 
 
@@ -208,7 +209,7 @@ function module.Mode2(obj : ServerTypes.PLR | ServerTypes.NPC)
 	hum.Health += 100
 	rootPart.Anchored = true
 
-	TransformAnims[Identifier] = hum.Animator:LoadAnimation(WeaponsAnimations.Transformations[element].Mode1) --> this block here would soon be replaced with a cutsceneme module call once made
+	TransformAnims[Identifier] = hum.Animator:LoadAnimation(ElementAnims[element].Mode2) --> this block here would soon be replaced with a cutsceneme module call once made
 
 	-- if plr then
 		-- Textmod.feed(dialogue, plr)  freezing this for now --> this block here would soon be replaced with a cutsceneme module call once made
@@ -356,8 +357,8 @@ function module.Revert(obj : ServerTypes.PLR | ServerTypes.NPC)
 		char:SetAttribute("Iframes", true)
 		char:SetAttribute("IsTransforming", false)
 
-		local newWeapon = "Fists"
-		TransformAnims[Identifier] = hum.Animator:LoadAnimation(WeaponsAnimations.Transformations.Revert)
+		local newWeapon = "Bare_Fists"
+		TransformAnims[Identifier] = hum.Animator:LoadAnimation(ElementAnims.Revert)
 	
 		TransformAnims[Identifier]:Play()
 

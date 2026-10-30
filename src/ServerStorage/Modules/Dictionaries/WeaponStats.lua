@@ -20,7 +20,7 @@ module.LevelDmg = {
 }
 
 local info = {
-	["Fists"] = {
+	["Bare_Fists"] = {
 		Damage = 10,
 		Scaling = 10,
 		BlockDmg = 6.6,
@@ -48,21 +48,21 @@ local info = {
 		HitboxOffset = CFrame.new(0, 0, -2.3),
 	},
 
-	["Katana"] = {
-		Damage = 10,
+	["DrakeFang"] = {
+		Damage = 18,
 		Scaling = 10,
-		BlockDmg = 10,
+		BlockDmg = 12,
 		Knockback = 5,
-		SwingReset = 0.225,
+		SwingReset = 0.23,
 		SwingFade = 0.2,
-		StunTime = 0.3, -- medium
+		StunTime = 0.3, 
 		BlockingWalkSpeed = 6,
 		ChipDamage = 0,
 		HitboxSize = Vector3.new(6, 6, 6),
 		HitboxOffset = CFrame.new(0, 0, -2.3),
 	},
 
-	["DrakeFang"] = {
+	["Wyvern"] = {
 		Damage = 18,
 		Scaling = 10,
 		BlockDmg = 12,

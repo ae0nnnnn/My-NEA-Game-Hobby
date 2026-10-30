@@ -239,6 +239,9 @@ local function StartWallRun(MovementObj: ClientTypes.MovementObj, hit: RaycastRe
 	local finalespeed = FlowManager.OnWallRunStart(MovementObj, WallrunSpeed, Sprintflag)
 
 	WallrunSpeed = finalespeed
+	-- The entry speed the loop normalizes the flow's live speed against
+	-- (WallrunSpeed itself keeps absorbing corner carry below).
+	local entrySpeed = finalespeed
 
 	local conn
 
@@ -954,7 +957,18 @@ local function StartWallRun(MovementObj: ClientTypes.MovementObj, hit: RaycastRe
 
 		local gforce = Vector3.new(0, -workspace.Gravity * D.WallRunGravityScale, 0)
 
+		-- LIVE FLOW (step 2): WallrunSpeed is the base (entry speed x corner
+		-- carry) and the wrap's speedOverride replaces it during a pivot --
+		-- either way the flow scales it. With no bonus, no momentum and no
+		-- global multiplier liveSpeed == entrySpeed, so runSpeed passes
+		-- through untouched (the old behaviour, byte for byte).
 		local runSpeed = speedOverride or WallrunSpeed
+		if MovementObj.Flow then
+			local liveSpeed = select(2, FlowManager.GetFlowSpeeds(MovementObj))
+			if liveSpeed > 0 and entrySpeed > 0 then
+				runSpeed = liveSpeed * (runSpeed / entrySpeed)
+			end
+		end
 		vel.VectorVelocity =
 			WallDir * runSpeed + hugVelocity + gforce * dt + entryvel * D.WallRunCarry
 		algin.CFrame = CFrame.lookAt(HRP.Position, HRP.Position + WallDir, Vector3.new(0, 1, 0))

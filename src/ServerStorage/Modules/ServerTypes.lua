@@ -1,5 +1,4 @@
 local RS = game:GetService("ReplicatedStorage")
-local SS = game:GetService("ServerStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local ClientTypes = require(RS.Modules.ClientTypes)
@@ -55,13 +54,20 @@ export type ResonatorData ={
 	Assets: {
 		Animations :{
 			Blink: Animation?,
+			Blocked: Animation,
+			Blocking: Animation,			
 			Idle: Animation,
-			UnEquip:Animation,
+			UnEquip:Animation?, --- Not all of them have UnEquips (The Vessels)
 			Equip: Animation,
 			UpperCut: Animation?,
-			TryParry : Animation?,
-			HyprParryLanded: Animation?,
-			RevengeCounter:Animation?,
+			TryParry : Animation,
+			HyprParryLanded: Animation, 
+			Hypr_Recover: Animation,
+			HyprParryStagger: Animation?,
+			ParryLanded: Animation,
+			RevengeCounter: Animation,
+			GuardBreak:Animation,
+			GotParried:Animation,
 			Swing: {
 				["1"] : Animation,
 				["2"] : Animation,
@@ -77,10 +83,18 @@ export type ResonatorData ={
 			Movement: {
 				WalkCycles : {
 					IsLow: {
-
+						WalkForward: Animation,
+						WalkBack: Animation,
+						WalkLeft: Animation,
+						WalkRight: Animation,
+						Sprint: Animation,
 					},
 					Normal : {
-
+						WalkForward: Animation,
+						WalkBack: Animation,
+						WalkLeft: Animation,
+						WalkRight: Animation,
+						Sprint: Animation,
 					}
 
 				},
@@ -98,6 +112,7 @@ export type ResonatorData ={
 						A : Animation,
 						S : Animation,
 						D : Animation,
+						None: Animation,
 					},
 				}
 				
@@ -105,23 +120,25 @@ export type ResonatorData ={
 		},
 
 		SFX : {
+			Equip: Sound,
+			UnEquip:Sound,
 			Swing : Sound,
 			HyprParrySFX: Sound,
+			Hit :Sound,
 			Parry: Sound,
-			ParryLanded: Sound,
 			GuardBreak: Sound,
-			GotParried: Sound,
 			BlockingStart: Sound,
 			BlockingStop:Sound,
 			Blocked: Sound,
+			Blink: Sound?,
 		},
 
 		VFX: {
 			Swing: {
-				["1"] : number,
-				["2"] : number,
-				["3"] : number,
-				["4"] : number,
+				["1"] : Instance,
+				["2"] : Instance,
+				["3"] : Instance,
+				["4"] : Instance,
 			},
 		},
 
@@ -131,10 +148,13 @@ export type ResonatorData ={
 			--- The SecondWeld template is not needed as its kept in the model of the weapon that needs it so it doesnt need to be normalised in a sense
 		},
 
-		SwingVFX:Instance,
+		Model :Instance,
+		Model_Broken: Instance?, -- Its ? becuase not a weapons (The Vessels) dont have a _BrokenModel
 		
 
 	},
+
+
 	BaseDamage:number,
 	DamageType: {
 		Elem : string?,

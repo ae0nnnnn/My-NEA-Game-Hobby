@@ -302,7 +302,17 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
 
         -- Flat hold setup (curve archived) - respects current movement speed so sprint dodge doesn't tweak
         local walkSpeed = SpeedMods.GetMovementSpeed(char, "WalkSpeed", "Walk")
-        local curFlow = MovementObj.Flow and MovementObj.Flow.CurrentSpeed or walkSpeed
+        -- LIVE FLOW (step 2): flow.CurrentSpeed carries no chain bonus and no
+        -- momentum, so the flow never reached the dodge. Read the live getter
+        -- (clamped = what the heartbeat would write); no flow, or a flow with
+        -- no live entry, keeps walkSpeed -- the old fallback.
+        local curFlow = walkSpeed
+        if MovementObj.Flow then
+            local liveSpeed = select(2, FlowManager.GetFlowSpeeds(MovementObj))
+            if liveSpeed > 0 then
+                curFlow = liveSpeed
+            end
+        end
         local speedFactor = math.clamp(curFlow / math.max(1, walkSpeed), 0.85, Dodge.MAX_SPEED_FACTOR) -- sprinting ~2x walk, but the dodge only takes 1.6x of it
         local minCarry = walkSpeed * MovementData.Data.DodgeMinCarry
         local accel = MovementData.Data.DodgeAccelTime
@@ -394,9 +404,14 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         -- Store for Stop() to disconnect
         ;MovementObj.InfoTable.Dodge._CurveConn = conn
 
-        -- Stamina can regen after the budget window even though the mover
-        -- keeps holding to Stop().
-        local budgetWindow = if isAir then MovementData.Data.AirDodgeDuration else MovementData.Data.DodgeDuration
+        -- The state lasts exactly as long as the mover: budgetWindow IS the
+        -- same totalDur the curve writer and stopDur use, so the flag, the
+        -- intent and the dodge-cancel gate all release the moment the mover
+        -- does. (Was an early-clear at DodgeDuration 0.25 / AirDodgeDuration:
+        -- it bought earlier stamina regen but cut the cancel window and the
+        -- state short of the travel, and disagreed with the server attribute,
+        -- which already cleared at DashDur = the mover's end.)
+        local budgetWindow = totalDur
         task.delay(budgetWindow, function()
             if MovementObj.IsActing.Dodging then
                 MovementObj.IsActing.Dodging = false

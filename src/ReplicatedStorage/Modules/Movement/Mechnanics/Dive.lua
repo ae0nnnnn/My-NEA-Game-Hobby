@@ -132,8 +132,17 @@ function Dive.Start(MovementObj: ClientTypes.MovementObj)
 	-- incoming flat momentum along the dive line. Capped to DiveMaxSpeed so
 	-- the validator has a provable ceiling.
 	local walkSpeed = SpeedMods.GetMovementSpeed(char, "WalkSpeed", "Walk")
-	local curFlow = MovementObj.Flow and MovementObj.Flow.CurrentSpeed or walkSpeed
-	local speedFactor = math.clamp(curFlow / math.max(1, walkSpeed), 0.85, 1.6)
+	-- LIVE FLOW (step 2, same read as Dodge): the chain bonus and momentum
+	-- reach the dive; the 1.6 ceiling comes from the shared export instead of
+	-- a hardcoded twin (drift guard, plan row "Dive").
+	local curFlow = walkSpeed
+	if MovementObj.Flow then
+		local liveSpeed = select(2, FlowManager.GetFlowSpeeds(MovementObj))
+		if liveSpeed > 0 then
+			curFlow = liveSpeed
+		end
+	end
+	local speedFactor = math.clamp(curFlow / math.max(1, walkSpeed), 0.85, Dodge.MAX_SPEED_FACTOR)
 	local baseSpeed = Dodge.CalculateDodgeSpeed(MovementObj, true)
 	if not baseSpeed then
 		return

@@ -3,6 +3,7 @@ Astral.__index = Astral
 
 local SS = game:GetService("ServerStorage")
 local ServerStorage = game:GetService("ServerStorage")
+local RS = game:GetService("ReplicatedStorage")
 local ServerTypes = require(SS.Modules.ServerTypes)
 local Helpful = require(ServerStorage.Modules.Other.Helpful)
 
@@ -27,7 +28,8 @@ type AstralData = {
 	Mode1Weapon: string,
 	Mode2Weapon: string,
 	Dialogue: { string },
-	Type: string
+	Type: string,
+	Tail_Weld: Motor6D?, -- ShootingStar's Tail_Dagger (Mode2 only), nil in Mode1
 }
 
 export type AstralObject = ElementBaseNoData & { Data: AstralData }
@@ -41,7 +43,8 @@ function Astral.new(): AstralObject
 				Mode1Weapon = "Fractured_Kunai",
 				Mode2Weapon = "ShootingStar",
 				Dialogue = { "Hello" },
-				Type = "Elemental"
+				Type = "Elemental",
+				Tail_Weld = nil,
 			},
 		}, Astral) :: any
 	) :: AstralObject
@@ -80,18 +83,82 @@ local function Mode2_V(self: AstralObject, char: Model)
 	print(char, "Casted V Mode 2")
 end
 
-function Astral:Innate(char: Model)
-	
+
+local function ApplyTailDagger(self: AstralObject, char: Model)
+	if self.Data.Tail_Weld then
+		return -- already applied (guard against double Mode2Init)
+	end
+
+	local torso = char:FindFirstChild("Torso")
+	if not torso then return end
+
+	local raceFolder = char:FindFirstChild("RaceAccessories")
+	local tail = raceFolder and raceFolder:FindFirstChild("Vamp_Tail", true)
+	if not tail or not tail:IsA("BasePart") then
+		return -- base tail not present / not welded -> nothing to swap
+	end
+
+	tail.Transparency = 1
+
+	local template = RS.Models.Weapons:FindFirstChild("Tail_Dagger")
+	if not template then
+		tail.Transparency = 0
+		return
+	end
+
+	local dagger = template:Clone()
+	dagger.Name = "Tail_Dagger"
+	dagger.Parent = char
+
+	local attachPart = dagger:FindFirstChildWhichIsA("BasePart", true)
+	if not attachPart then
+		dagger:Destroy()
+		tail.Transparency = 0
+		return
+	end
+
+	local weldTemplate = RS.Welds.Weapons:FindFirstChild("Tail_Dagger") and RS.Welds.Weapons.Tail_Dagger:FindFirstChild("Tail_Dagger")
+	local weld
+	if weldTemplate and weldTemplate:IsA("Motor6D") then
+		weld = weldTemplate:Clone()
+	else
+		weld = Instance.new("Motor6D")
+	end
+	weld.Name = "Tail_Dagger" -- must match the joint name keyframed in the ShootingStar anims
+	weld.Part0 = torso
+	weld.Part1 = attachPart
+	weld.Parent = dagger
+
+	self.Data.Tail_Weld = weld
+end
+
+local function ClearTailDagger(self: AstralObject, char: Model)
+	local weld = self.Data.Tail_Weld
+	if weld then
+		weld:Destroy()
+		self.Data.Tail_Weld = nil
+	end
+
+	local dagger = char:FindFirstChild("Tail_Dagger")
+	if dagger then
+		dagger:Destroy()
+	end
+
+	local raceFolder = char:FindFirstChild("RaceAccessories")
+	local tail = raceFolder and raceFolder:FindFirstChild("Vamp_Tail", true)
+	if tail and tail:IsA("BasePart") then
+		tail.Transparency = 0
+	end
 end
 
 function Astral:Mode1Init(char: Model)
-	
+	ClearTailDagger(self, char)
 end
 
 function Astral:Mode2Init(char: Model)
 	print("YO")
 	Helpful.ApplyGlobalMult(char, "astral", 1.25)
-	
+	ApplyTailDagger(self, char)
 end
 
 function Astral:RevengeCounter(char: Model, target: Model) end

@@ -12,7 +12,7 @@ local MovementEvent: RemoteEvent = Events.Movement
 local Movement = {}
 Movement.__index = Movement
 
-local AnimationsFolder = script.Animations
+local AnimationsFolder = RS.Animations
 
 -- Ui Stuff
 local TOP_HIDDEN = UDim2.new(-0.001, 0, -0.4, 0)
@@ -106,18 +106,6 @@ local function StartFlow(MovementObj)
 				-- this is visible, and the question is always "did it apply?"
 				local flow = MovementObj.Flow
 				local hum = char:FindFirstChildOfClass("Humanoid")
-				print(string.format(
-					"[Flow] %s GlobalSpeedMult -> %.3f  target=%.1f current=%.1f walk=%.1f  [Mode1=%s Mode2=%s MF=%s/%s]",
-					char.Name,
-					v,
-					flow and flow.TargetSpeed or 0,
-					flow and flow.CurrentSpeed or 0,
-					hum and hum.WalkSpeed or 0,
-					tostring(char:GetAttribute("Mode1")),
-					tostring(char:GetAttribute("Mode2")),
-					tostring(char:GetAttribute("MF")),
-					tostring(char:GetAttribute("MaxMF"))
-				))
 			end)
 		end)
 	end
@@ -367,9 +355,9 @@ function Movement:UpdateWalkTracks()
 		and AnimationsFolder.Weapons:FindFirstChild(currentWeapon)
 	then
 		if IsLow and HasCombatTag then
-			TargetFolder = AnimationsFolder.Weapons[currentWeapon].IsLow
+			TargetFolder = AnimationsFolder.Weapons[currentWeapon].Movement.WalkCycles.IsLow
 		else
-			TargetFolder = AnimationsFolder.Weapons[currentWeapon]
+			TargetFolder = AnimationsFolder.Weapons[currentWeapon].Movement.WalkCycles.Normal
 		end
 	else
 		if IsLow and HasCombatTag then
