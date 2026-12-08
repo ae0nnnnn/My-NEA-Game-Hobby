@@ -19,6 +19,8 @@ local MovementData = require(RS.Modules.Movement.Data)
 local SpeedMods = require(RS.Modules.Movement.Ultils.Speed)
 local FlowManager = require(RS.Modules.Movement.Ultils.Flow)
 local ClientHelpfull = require(RS.Modules.ClientHelpfull)
+local GroundBounce = require(RS.Modules.Movement.Mechnanics.GroundBounce)
+
 
 local VFXFolder = workspace:WaitForChild("VFX")
 local NPCFolder = workspace:WaitForChild("NPC")
@@ -342,7 +344,7 @@ end
 -------------------------------------------------
 
 
-local baseSpeed = SpeedMods.GetMovementSpeed(char, "WalkSpeed", "Walk")
+
 
 
 
@@ -381,33 +383,6 @@ MovementEvent.OnClientEvent:Connect(function(action, forced)
     if action == "ParryLanded" then
         FlowManager.OnCombatSuccess(object, "Parry")
         return
-    end
-
-    if action == "AstralDodge" then
-        local WasSprinting = object.IsActing.IsSprinting
-        local WasExSprinting = object.IsActing.IsEXSprinting
-
-        if WasSprinting or WasExSprinting then
-            Sprint.NormalToggle(object)
-        end
-
-        local dodgeSpeed = baseSpeed * 5
-        Hum.WalkSpeed = dodgeSpeed
-        TS:Create(cam, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { FieldOfView = 160 }):Play()
-
-        task.delay(5, function()
-            if not object.IsActing.IsSprinting and not object.IsActing.IsEXSprinting then
-                Hum.WalkSpeed = baseSpeed
-                TS:Create(cam, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { FieldOfView = 70 }):Play()
-
-                if WasSprinting then
-                    Sprint.NormalToggle(object)
-                    if WasExSprinting then
-                        Sprint.ExToggle(object)
-                    end
-                end
-            end
-        end)
     end
 end)
 
@@ -595,6 +570,23 @@ end)
 -------------------------------------------------
 -- HUMANOID STATE
 -------------------------------------------------
+-- AIRBORNE FALL-SPEED SAMPLER (client mirror of MovementValidator's):
+-- Landed fires AFTER the physics resolve, so a live velocity read on that
+-- frame is ~0 and would never clear the GroundBounce threshold. Sample the
+-- honest pre-touchdown down-speed every Heartbeat while airborne instead.
+-- Read by the Landed stamp below; reset after each stamp.
+local lastAirborneDownSpeed = 0
+RunService.Heartbeat:Connect(function()
+	if object.States.IsInAir then
+		local root = object.char and object.char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root then
+			lastAirborneDownSpeed = math.max(0, -root.AssemblyLinearVelocity.Y)
+		end
+	else
+		lastAirborneDownSpeed = 0
+	end
+end)
+
 Hum.StateChanged:Connect(function(_, newState) -- other state stuff
 	if newState == Enum.HumanoidStateType.Freefall or newState == Enum.HumanoidStateType.Jumping then
 		object.States.IsInAir = true 
@@ -602,6 +594,46 @@ Hum.StateChanged:Connect(function(_, newState) -- other state stuff
 	elseif newState == Enum.HumanoidStateType.Landed then
 		object.States.IsInAir = false
 		object.States.IsGrounded = true
+
+		-- LOAD-BEARING ORDER: stamp the landing window BEFORE any teardown,
+		-- so GroundBounce (and future roll) can read it. The airborne sampler
+		-- (lastAirborneDownSpeed) is the authoritative fall speed -- Landed
+		-- fires AFTER Roblox resolves contact, so live velocity is already 0.
+		local landedRoot = object.char and object.char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		object.States.JustLandedAt = os.clock()
+		object.States.LastFallSpeed = if lastAirborneDownSpeed > 0
+			then lastAirborneDownSpeed
+			else (landedRoot and math.max(0, -landedRoot.AssemblyLinearVelocity.Y) or 0)
+		lastAirborneDownSpeed = 0 -- consumed; next airborne window re-samples
+		object.States.WasDiving = object.IsActing.Diving
+
+		-- PRE-LANDING M1 BUFFER: if player pressed M1 within
+		-- Data.GroundBounceInputWindow (0.2s) before this landing while
+		-- airborne, auto-trigger GroundBounce on landing. The press also
+		-- plays the TryGroundBounce wind-up in Keybinds (cosmetic -- this
+		-- math is what actually converts). This avoids the "press M1
+		-- exactly on the landing frame" difficulty.
+		if object.States.LastM1PressTime then
+			local timeSincePress = object.States.JustLandedAt - object.States.LastM1PressTime
+			if timeSincePress >= 0 and timeSincePress <= MovementData.Data.GroundBounceInputWindow then
+				-- Clear the buffer so we don't double-trigger
+				object.States.LastM1PressTime = nil
+				-- Defer to next frame so state flags are settled
+				task.defer(function()
+					-- MovementData is already required at file scope; use it.
+					if GroundBounce.InWindow(object)
+						and object.char:GetAttribute("CurrentWeapon")
+						and (object.States.LastFallSpeed or 0) >= MovementData.Data.GroundBounceFallThreshold then
+						GroundBounce.Start(object)
+					end
+				end)
+			else
+				-- Expired (pressed too early for THIS landing): drop it so an
+				-- old press can never convert a later, unrelated landing.
+				object.States.LastM1PressTime = nil
+			end
+		end
+
 		-- Dive dies on landing: tear down the stance mover before reset.
 		-- (DoubleJump already kills it mid-air via CancelConflictingActions.)
 		if object.IsActing.Diving then
@@ -612,11 +644,7 @@ Hum.StateChanged:Connect(function(_, newState) -- other state stuff
 			-- forward run-out survives.
 			pcall(function()
 				local character = object.char
-				local rootPart = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if rootPart then
-					object.States.JustLandedAt = os.clock()
-					object.States.LastFallSpeed = math.max(0, -rootPart.AssemblyLinearVelocity.Y)
-					object.States.WasDiving = true
+				if character then
 					-- Whole rig, not just the root: limbs are separate
 					-- assemblies and keep plunging at dive speed after an
 					-- HRP-only zero — legs spearing the floor is the pop.

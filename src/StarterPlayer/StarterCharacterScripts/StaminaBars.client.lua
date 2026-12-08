@@ -85,7 +85,7 @@ UI_Update_Event.OnClientEvent:Connect(function(action,...)
         local icon = StatusBars.Frame.StatusEffectsFRame:FindFirstChild(effectName)
 
         if icon then
-            icon.Stacks.Text = stacks
+            icon[effectName].Stacks.Text = stacks
         else
             local newIcon = UIFolder:FindFirstChild(effectName)
             if newIcon then
