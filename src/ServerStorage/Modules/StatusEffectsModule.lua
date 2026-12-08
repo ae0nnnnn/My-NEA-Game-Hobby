@@ -10,10 +10,12 @@ local Signal = require(RS.Modules.Packages.Signal)
 
 
 
+
 local Events = RS.Events
 local VFXFolder = RS.Effects
 local UI_Update_Event = Events.UI_Update
-local VFX_Event = Events.VFX
+-- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
+local VFX = require(RS.Modules.Net.VFX)
 
 
 -- Tables and functions
@@ -100,9 +102,13 @@ function StatusEffectsModule.ApplyStatusEffect(char,npc,effectName, stacks, Dura
 
     if plr then UI_Update_Event:FireClient(plr, "StatusEffectAdded", effectName, stacks)  end
     --VFX_Event:FireAllClients("CombatEffects", effectInfo.VFX, char.HumanoidRootPart.Position)
-    VFX_Event:FireAllClients("HighlightBlink", char, effectInfo.HighlightColor, ActiveStatusEffects[identifier][effectName].Duration, 0.5)
+    VFX.HighlightBlink.sendToAll({
+        target = char,
+        fill = effectInfo.HighlightColor,
+        duration = ActiveStatusEffects[identifier][effectName].Duration,
+        blinkSpeed = 0.5,
+    })
     StatusEffectsModule.Signal:Fire(char,npc,"StatusEffectAdded", effectName)
-    print("Signal sent for",char)
 end
 
 
@@ -120,7 +126,6 @@ function StatusEffectsModule.RemoveStatusEffect(char,npc, effectName)
         print(effectName)
         if effect.Name == effectName then
             ActiveStatusEffects[identifier][i] = nil
-            -- StatesViewer mirror clear (pairs with the set above).
             char:SetAttribute("Status_" .. effectName, nil)
             char:SetAttribute("Status_" .. effectName .. "Expire", nil)
             if plr then UI_Update_Event:FireClient(plr, "StatusEffectRemoved", effectName) end

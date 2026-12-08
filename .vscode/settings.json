@@ -1,18 +1,14 @@
 {
-    "luau-lsp.plugin.enabled": true,
-    "luau-lsp.platform.type": "roblox",
-"luau-lsp.sourcemap.enabled": true,
-"editor.quickSuggestions": { "other": true, "comments": false, "strings": true },
-"luau-lsp.sourcemap.autogenerate": true,
-"luau-lsp.sourcemap.rojoProjectFile": "default.project.json",
-    "files.associations": { "*.lua": "luau" },
-    "stylua.targetReleaseVersion": "latest",
-    "search.exclude": {
-        "Vault/**": true
-    },
-
-    // House-style requires: written relative to the nearest alias local
-    // (SSModules / RSModules / SS / RS) instead of a root-relative path.
-    // Roblox-only mode; resolves the alias through the sourcemap.
-    "luau-lsp.completion.imports.requireStyle": "nearestAbsolute"
+  "search.exclude": {
+    ".opencode": true,
+    ".opencode/wiki": true,
+    "graphify-out": true,
+    "node_modules": true,
+    ".git": true
+  },
+  "files.watcherExclude": {
+    ".opencode/**": true,
+    "graphify-out/**": true,
+    "node_modules/**": true
+  }
 }

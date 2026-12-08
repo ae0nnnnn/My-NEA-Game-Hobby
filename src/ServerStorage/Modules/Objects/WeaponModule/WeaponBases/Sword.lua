@@ -1,5 +1,6 @@
 local Sword = {}
 Sword.__index = Sword
+
 local RS = game:GetService("ReplicatedStorage")
 local SS = game:GetService("ServerStorage")
 local SoundService = game:GetService("SoundService")
@@ -165,6 +166,21 @@ function Sword:ReturnDmg() :number
 	end
 	return dmg
 end
+
+function Sword:DamageDurablity(action:string)
+	if not action then return end 
+	local DurablityDmg = WeaponStats.DurablityDamage[action]
+	if not DurablityDmg or not self.Durability then return end 
+	if self.Durability - DurablityDmg <= 0 then 
+		self.Durability = 0
+		self:BreakWeapon()
+	end
+end
+
+function Sword:BreakWeapon()
+	
+end
+
 
 function Sword:WeaponArt() end
 

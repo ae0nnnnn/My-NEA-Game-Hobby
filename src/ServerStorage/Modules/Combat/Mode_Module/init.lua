@@ -30,11 +30,6 @@ local TransformConnections = {}
 
 
 
-local function ModelRefresher(weapon) -- debug function untill the obve function is ready
-	weapon.Transparency = 0
-	weapon.Reflectance = 0
-end
-
 -- Force-clears any in-progress attack state that may have been left hanging
 -- because a transformation interrupted the swing before HitEnd could fire.
 -- CombatModule's Stopped handler also does this, but calling it here ensures
@@ -66,6 +61,12 @@ function module.Mode1(obj : ServerTypes.PLR | ServerTypes.NPC)
 		return
 	end
 
+	local element = char:GetAttribute("Element")
+	if element == nil or element == "..." or element == "None" then
+		warn("[Mode_Module] Element attribute is invalid for character: " .. char.Name)
+		return
+	end
+
 	local hum = char.Humanoid
 	local rootPart = char:WaitForChild("HumanoidRootPart")
 
@@ -85,11 +86,7 @@ function module.Mode1(obj : ServerTypes.PLR | ServerTypes.NPC)
 	char:SetAttribute("Iframes", true)
 	char:SetAttribute("IsTransforming", true)
 
-	local element = char:GetAttribute("Element")
-	if element == nil or element == "..." or element == "None" then
-		warn("[Mode_Module] Element attribute is invalid for character: " .. char.Name)
-		return
-	end
+
 	local elemObj = obj.Element
 	local elementStats = ElementInfo.getStats(element)
 	local newWeapon = ((obj and (obj::ServerTypes.PLR).Data and (obj::ServerTypes.PLR).Data.VesselInfo and (obj::ServerTypes.PLR).Data.VesselInfo.WeaponMod) or (elemObj and elemObj.Data and elemObj.Data.Mode1Weapon) or elementStats.Mode1)
@@ -132,8 +129,7 @@ function module.Mode1(obj : ServerTypes.PLR | ServerTypes.NPC)
 		end
 
 		HelpfulModule.ChangeWeapon(Identifier, char, torso)
-		local WeaponMOdel = char:FindFirstChild(char:GetAttribute("CurrentWeapon"),true)
-		ModelRefresher(WeaponMOdel[WeaponMOdel.Name])
+	
 
 
 		
@@ -175,6 +171,12 @@ function module.Mode2(obj : ServerTypes.PLR | ServerTypes.NPC)
 		return
 	end
 
+	local element = char:GetAttribute("Element")
+	if element == nil or element == "..." or element == "None" then
+		warn("[Mode_Module] Element attribute is invalid for character: " .. char.Name)
+		return
+	end
+
 	local hum = char.Humanoid
 	local rootPart = char:WaitForChild("HumanoidRootPart")
 
@@ -193,20 +195,20 @@ function module.Mode2(obj : ServerTypes.PLR | ServerTypes.NPC)
 	EquipDebounce[Identifier] = true
 	char:SetAttribute("Iframes", true)
 	char:SetAttribute("IsTransforming", true)
-	char:SetAttribute("Mode2", true)
 	char:SetAttribute(StatFormulas.STAT_MULT_ATTRIBUTE, StatFormulas.CONFIG.TRANSFORM.StatMult)
 
-	local element = char:GetAttribute("Element")
-	if element == nil or element == "..." or element == "None" then
-		warn("[Mode_Module] Element attribute is invalid for character: " .. char.Name)
-		return
-	end
 	local elemObj = obj.Element
 	local elementStats = ElementInfo.getStats(element)
 	local newWeapon = (elemObj and elemObj.Data and elemObj.Data.Mode2Weapon) or elementStats.Mode2
 	-- local dialogue = (elemObj and elemObj.Data and elemObj.Data.Dialogue) or elementStats.Text
 
-	hum.Health += 100
+	-- Transform heal: PLAYERS ONLY -- same gate as the MF-drain at the bottom
+	-- of this function. A boss phase transition must never heal: Phase2At's
+	-- threshold math assumes the NPC's bar only goes down, and a flat +100 on
+	-- a 1000 HP boss would silently refund ~10% of the fight's damage.
+	if (obj::ServerTypes.PLR).Player ~= nil then
+		hum.Health += 100
+	end
 	rootPart.Anchored = true
 
 	TransformAnims[Identifier] = hum.Animator:LoadAnimation(ElementAnims[element].Mode2) --> this block here would soon be replaced with a cutsceneme module call once made
@@ -252,8 +254,6 @@ function module.Mode2(obj : ServerTypes.PLR | ServerTypes.NPC)
 		end
 
 		HelpfulModule.ChangeWeapon(Identifier, char, torso)
-		local WeaponMOdel = char:FindFirstChild(char:GetAttribute("CurrentWeapon"),true)
-		ModelRefresher(WeaponMOdel[WeaponMOdel.Name])
 
 
 		if Welds[Identifier] then
@@ -304,7 +304,7 @@ function module.Mode2(obj : ServerTypes.PLR | ServerTypes.NPC)
 						while char:GetAttribute("AstralDodgeActive") do
 							task.wait(0.1)
 						end
-						module.Revert(char)
+						module.Revert(obj)
 						return
 					end
 				end
@@ -344,8 +344,11 @@ function module.Revert(obj : ServerTypes.PLR | ServerTypes.NPC)
 	if char:GetAttribute("Mode2") then
 		char:SetAttribute(StatFormulas.STAT_MULT_ATTRIBUTE, 1)
 		HelpfulModule.RemoveGlobalMult(char, "astral") -- undo Astral:Mode2Init (stack-aware)
-		if elemObj and elemObj.Data and elemObj.Data.Dodges ~= nil then
-			elemObj.Data.Dodges = 0 -- reset Time counter
+		if elemObj then
+			local elState = elemObj:GetState(char)
+			if elState and elState.Dodges ~= nil then
+				elState.Dodges = 0 -- reset Time counter
+			end
 		end
 		char:SetAttribute("Mode2", false)
 		module.Mode1(obj) -- Mode1 will set Mode1=true + call Mode1Init via elemObj
@@ -416,8 +419,11 @@ function module.Revert(obj : ServerTypes.PLR | ServerTypes.NPC)
 				char:SetAttribute(StatFormulas.STAT_MULT_ATTRIBUTE, 1)
 				HelpfulModule.RemoveGlobalMult(char, "astral")
 				-- Guard: clear element state on full revert (Mode1 -> inactive)
-				if elemObj and elemObj.Data and elemObj.Data.Dodges ~= nil then
-					elemObj.Data.Dodges = 0
+				if elemObj then
+					local elState = elemObj:GetState(char)
+					if elState and elState.Dodges ~= nil then
+						elState.Dodges = 0
+					end
 				end
 				EquipDebounce[Identifier] = false
 

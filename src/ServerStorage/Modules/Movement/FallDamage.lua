@@ -69,11 +69,65 @@ local function Bind(char)
 				return
 			end
 
+			-- DEFER FALL DAMAGE: wait until GroundBounce window closes so a
+			-- successful GroundBounce can interrupt/absorb the damage.
+			-- The server sets char:GetAttribute("GroundBouncing") = true for
+			-- GroundBounceDuration (0.5s) which covers the window (0.3s).
+			local reduction = GetFallReduction(char)
 			local rawDamage = (fallDistance - data.SafeFallDistance) * data.FallDamagePerStud
-			local damage = math.ceil(rawDamage * (1 - GetFallReduction(char)))
-			if damage > 0 then
-				Helpful.DamageDealer(char, damage)
+			local damage = math.ceil(rawDamage * (1 - reduction))
+			if damage <= 0 then
+				return
 			end
+
+			-- TRACE (Data.GroundBounceDebug): shows what was deferred and for
+			-- how long -- the pair to the decision print inside the callback.
+			if MovementData.Data.GroundBounceDebug then
+				print(string.format(
+					"[GroundBounce][FallDamage] %s landed: %d dmg deferred %.2fs (drop %.0f studs, reduction %.0f%%)",
+					char.Name,
+					damage,
+					data.GroundBounceLandingWindow,
+					fallDistance,
+					reduction * 100
+				))
+			end
+
+			task.delay(data.GroundBounceLandingWindow, function()
+				if not char or not char.Parent then
+					return
+				end
+				-- DECISION TRACE (Data.GroundBounceDebug): prints exactly WHY
+				-- damage was skipped or applied. If a bounce was on screen and
+				-- this says APPLIED with GroundBouncing=false, the server
+				-- branch never armed -- chase the [GroundBounce] server lines,
+				-- not this file.
+				local bouncing = char:GetAttribute("GroundBouncing") == true
+				local immuneUntil = char:GetAttribute("FallDamageImmuneUntil")
+				local immuneRemaining = if immuneUntil then immuneUntil - os.clock() else nil
+				local skipped = if bouncing then
+						"GroundBouncing is set"
+					elseif immuneRemaining and immuneRemaining > 0 then
+						string.format("FallDamageImmuneUntil (+%.2fs)", immuneRemaining)
+					else
+						nil
+
+				if MovementData.Data.GroundBounceDebug then
+					print(string.format(
+						"[GroundBounce][FallDamage] %s check at +%.2fs: %s (GroundBouncing=%s, immuneRemaining=%s)",
+						char.Name,
+						data.GroundBounceLandingWindow,
+						if skipped then "SKIPPED -- " .. skipped else "APPLIED",
+						tostring(bouncing),
+						if immuneRemaining then string.format("%.2fs", immuneRemaining) else "n/a"
+					))
+				end
+
+				if skipped then
+					return
+				end
+				Helpful.DamageDealer(char, damage)
+			end)
 		end
 	end
 

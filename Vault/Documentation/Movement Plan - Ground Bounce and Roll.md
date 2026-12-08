@@ -1,20 +1,29 @@
 # Movement Plan — Ground Bounce (M1) and Roll (Q)
 
 Date: 2026-08-19
-Status: Planned — approved, build not started
-Scope: Two new landing-based movement mechanics: an M1 "floor bounce" (weapon out, angled down, bounce on landing for speed + momentum, stamina cost, entry-velocity based) and a Q "roll" (contextual off the dodge, absorbs most fall damage, always refunds stamina, chains with Space into a medium-arc jump).
+Status: Pass 1 (landing detector + M1 Ground Bounce) BUILT — first in-game test 2026-11-01 (bounce never fired; Cline regression in the detector fixed + balance rework same day, retest pending). Pass 2 = Q Roll (deferred).
+Build plan: Pass 1 = landing detector + M1 Ground Bounce. Pass 2 = Q Roll (deferred). Mechanics 3–9 are planned-or-built elsewhere; see "Files Touched".
+Scope: Landing-based movement mechanics. This pass builds the shared landing-window capture and M1 Ground Bounce; the Q Roll is deferred to Pass 2.
 
 ---
 
-## Shared — Landing Window Capture
+## Shared — Landing Window Capture (Pass 1)
 
-**File:** `src/StarterPlayer/StarterCharacterScripts/Animate.client.lua:538` (existing `Landed` handler)
+**Files:** `src/StarterPlayer/StarterCharacterScripts/Animate.client.lua` (client `Landed` handler + `RunService.Heartbeat` sampler), `src/ServerStorage/Modules/Movement/MovementValidator.lua` (server state + `WasRecentlyLanded` / `GetLastFallSpeed`).
 
-The just-landed frames are available via `Humanoid.StateChanged → Enum.HumanoidStateType.Landed`, already wired on both client (`Animate.client.lua`) and server (`FallDamage.lua`). Extend the client `Landed` handler to record onto `MovementObj.States`:
+The just-landed frames are available via `Humanoid.StateChanged → Enum.HumanoidStateType.Landed`, already wired on both client and server. The capture is split:
 
-- `JustLandedAt = os.clock()` — window ~`0.12s`
-- `LastFallSpeed` — downward entry velocity magnitude at that Landed
-- `WasDiving` — camera was pitched down while falling
+**Client** (`Animate.client.lua`):
+- The `Landed` handler flips `IsInAir`/`IsGrounded`, then stamps (in order):
+  1. `JustLandedAt = os.clock()` — window ~`0.3s` (widened from the specced 0.12 on 2026-11-01; 0.12 was near-unreactable).
+  2. `LastFallSpeed` — the last airborne-frame downward sample (`math.max(0, -HRP.AssemblyLinearVelocity.Y)` from a `RunService.Heartbeat` sampler), falling back to live velocity if zero airborne frames were sampled (e.g. teleport-land). This is the honest pre-touchdown entry velocity.
+  3. `WasDiving = object.IsActing.Diving` — captured BEFORE anything stops the dive.
+- The dive teardown (whole-rig fling protection, dive-only) runs AFTER the stamp.
+- A `RunService.Heartbeat` sampler (alive while `IsInAir`) presses `lastAirborneDownSpeed` every frame.
+
+**Server** (`MovementValidator.lua`):
+- Mirrors the air state via its own `StateChanged`; on `Landed` stamps `lastLandedAt = os.clock()` and samples `lastFallSpeed` on the heartbeat while airborne.
+- Exposes `WasRecentlyLanded(player)` and `GetLastFallSpeed(player)`.
 
 **Key decision (confirmed):** the landing window opens on the exact `Landed` frame. Both mechanics MUST be hit inside the window (tight timing) — no buffering during the fall.
 
@@ -26,18 +35,20 @@ The just-landed frames are available via `Humanoid.StateChanged → Enum.Humanoi
 
 - **Trigger:** M1 pressed inside the just-landed window with:
   - weapon `Equipped`,
-  - `LastFallSpeed` above threshold (significant fall),
-  - `WasDiving` (approached angled to the floor).
+  - `LastFallSpeed` above threshold (significant fall; `WasDiving` is captured/stamped but NOT a gate condition).
 - **Routing:** M1 in this state diverts to `GroundBounce.Start` instead of the normal Swing path (`combatEvent:FireServer("Swing")`).
 - **Boost:** `up(lastFallSpeed × UpFactor) + forward(camFlat × ForwardFactor)`, applied as ~0.5s `LinearVelocity`; capped to the validator's global speed budget.
-- **Cost:** stamina, magnitude based on entry velocity, capped. New `MovementEvent` action `"GroundBounce"`.
+- **Cost:** NONE — stamina requirement removed 2026-11-01 (user decision; see Decisions). New `MovementEvent` action `"GroundBounce"`.
 - **Flow:** feeds `flow.Momentum` + `FlowManager.OnMechanicJump` (matches existing jump mechanics).
+- **Test telegraph:** `Data.GroundBounceDebug = true` (OFF before release) — any M1 within 0.6s of a landing that fails the bounce gate prints the exact failing condition(s) client-side (`[GroundBounce] no-bounce: ...`); a successful fire prints `[GroundBounce] fired (fall N)`; the validator `warn`s with its reason whenever the server blocks a client-fired bounce. This is the bug-vs-skill split.
 
 ---
 
-## Mechanic 2 — Q Roll
+## Mechanic 2 — Q Roll (deferred to Pass 2)
 
 **Files:** `Keybinds.client.lua:178-187` (Q), new `Movement/Mechnanics/Roll.lua`, `MovementServer.server.lua`, `MovementValidator.lua`, `FallDamage.lua`, `Animate.client.lua:460` (Space), `Data.lua`
+
+- **Status:** NOT built this pass — deferred to Pass 2. The resolver/behaviour spec is retained below for pass 2; `Roll.lua`, the `Roll` validator action, the `Roll` server branch, and the `Data.lua` Roll keys are all deferred.
 
 - **Input resolver (confirmed):** still Q. Context-split via the landing window:
   - Q inside `JustLandedWindow` + not already `Rolling` → **roll**.
@@ -102,9 +113,23 @@ Both mechanics must survive `MovementValidator`:
 ## Config (`MovementData.Data` — built values)
 
 ```
-GroundBounce = { FallSpeedThreshold, LandingWindow, UpFactor, ForwardFactor, SpeedCap, StaminaCost }
-Roll        = { Duration, Speed, StaminaRestore, DamageReduction, Cooldown,
-                JumpCarryForward, JumpCarryUp, ChainWindow }
+--// Ground Bounce (M1) — flat keys (built this pass; reworked 2026-11-01)
+GroundBounceLandingWindow = 0.3
+GroundBounceFallThreshold = 25
+GroundBounceUpFactor = 0.55
+GroundBounceForwardFactor = 0.40
+GroundBounceSpeedCap = 95
+GroundBounceDuration = 0.5
+GroundBounceDebug = true -- TEST flag — client telegraph + server block logs. OFF before release.
+
+--// Roll (Q) — flat keys (deferred to Pass 2; not yet in Data.lua)
+RollDuration = 0.35
+RollStaminaRestore = 10
+RollDamageReduction = 0.2
+RollCooldown = 0.5
+RollJumpCarryForward = 40
+RollJumpCarryUp = 35
+RollChainWindow = 0.35
 SlideJump  = { SlideJumpSpeedBonus = 25, SlideJumpHeightBonus = 25, SlideJumpWindow = 0.20,
                SlideJumpMinScale = 0.2, SlideMaxSpeed = 60 (existing) } -- normal-only, speed/height scale with exitSpeed/SlideMaxSpeed
 DodgeCurve = { DodgeSpeed = 75, MaxDodgeSpeed = 120, DodgeDuration = 0.25 (budget, not perception),
@@ -117,9 +142,11 @@ Dive (built 2026-09-25, finale) = { key E gated on States.IsInAir (any airborne,
 WallBounce (vault stub 2026-09-25) = { contact + held Space >= BounceHoldTime ~0.12; scales WallBounceForwardScale/UpScale ~0.55 (unwired) }
 ```
 
-## Files Touched
+## Files Touched (Pass 1 — active build)
 
-`Data.lua` · `Keybinds.client.lua` (E resolver) · `Animate.client.lua` · new `GroundBounce.lua` + `Roll.lua` + future `Dodge.Dive` / `Wallrun.Bounce` · `Movement/Mechnanics/Dodge.lua` · `Movement/Mechnanics/Wallrun.lua` · `Movement/Mechnanics/Crouch.lua` · `Movement/Ultils/Flow.lua` · `MovementServer.server.lua` · `MovementValidator.lua` · `Helpful.lua` + `ClientHelpfull.lua` · `FallDamage.lua` · `ClientTypes.lua` (`States.IsFalling`, `InfoTable` tails) · `Speed.lua` · `WeaponsServer.server.lua` (Mode/Equip `IsFalling` block)
+`Animate.client.lua` (Landed reorder + heartbeat sampler) · `MovementValidator.lua` (canonical landed stamp + samples + `GroundBounce` gate + debug block-warn) · `Keybinds.client.lua` (M1 routing → `GroundBounce.Start`, debug miss-telegraph) · `Movement/Objects/Movement/init.lua` (**three** touches: `IsActing.GroundBouncing` init, `InfoTable.GroundBounce` stub, `CancelConflictingActions` teardown entry) · new `Movement/Mechnanics/GroundBounce.lua` · `MovementServer.server.lua` (`GroundBounce` branch) · `Movement/Data.lua` (flat GroundBounce config) · `ClientTypes.lua` (`IsActing.GroundBouncing` + `InfoTable.GroundBounce`). `Helpful.lua` + `ClientHelpfull.lua` carried a `ManageStamina`/`CheckStamina` GroundBounce branch during the first build — both removed 2026-11-01 with the stamina cost (the `explicitCost` param was deleted from both signatures too). Animation assets: `RS.Animations.Weapons.<Weapon>.Movement.GroundBounce` created for all 6 weapons + 5 WeaponBases (placeholder id `119733473530187`, pcall-loaded, missing = silent no-op).
+
+Roll (Q) is NOT part of this build — see "Mechanic 2 — Roll (deferred)". Mechanics 3–9 (slide-jump, floaty dash, dive, wall bounce, edge springs, InAir loop, zipline) are either already built/verified or out of scope for this pass.
 
 ---
 
@@ -129,7 +156,7 @@ WallBounce (vault stub 2026-09-25) = { contact + held Space >= BounceHoldTime ~0
 - M1 bounce timing = must hit the `Landed` window, NOT buffered during fall.
 - Bounce condition includes the approach state: significant `LastFallSpeed` + camera/cam `WasDiving` + weapon equipped.
 - Roll always refunds stamina, not only on absorbed falls.
-- Bounce costs stamina, scaled by entry velocity, capped.
+- ~~Bounce costs stamina, scaled by entry velocity, capped.~~ Reversed 2026-11-01 — see below.
 - Both actions server-synced and validator-gated; roll state server-authoritative.
 - **2026-09-21 — Slide-boosted jump:** normal (grounded) jumps only, not double jumps. Buff 25 speed + 25 height at full slide (60 studs), scaled `clamp(exitSpeed/60, 0.2, 1)`, window 0.20s after slide end (or while sliding). Applied via 0.20s additive LV so `IsLow`/`AGL` via `Speed.lua` still honored. High-then-decay intent.
 - **2026-09-21 — Floaty dash:** sharp accel (easeOutQuad 0.08s -> peak) then slow cubic decay tail to `walk*0.3` over 0.35s total; anti-cheat budget window stays 0.25s, tail below `ExSprintFallback*1.5` so no new kick surface. Gravity counter now curve-scaled.
@@ -139,6 +166,11 @@ WallBounce (vault stub 2026-09-25) = { contact + held Space >= BounceHoldTime ~0
 - **2026-09-25 — Dive finale (BUILT):** `E + IsInAir` (any airborne, `IsFalling` velocity gate rejected — short hops dive, accepted). Dive is an accelerating stance, not a timed dash: `cur += DiveAccel*dt` capped `DiveMaxSpeed`, no `task.delay(Stop)`, killed by `Landed` (`Animate.client.lua`) + `DoubleJump.Start` (via `CancelConflictingActions -> InfoTable.Dodge.Stop`) + death failsafe only. Arc = forward-then-tips-down: `dir(t) = flat*(1-k)+down*k`, `k = lerp(0.15->0.85, easeInQuad(u))`, `u = t/0.40`. Reuses `IsActing.Dodging` + `InfoTable.Dodge.Type="Dive"` so wallrun/climb/Q guards hold; `FlowManager.OnDive` (not `OnDodgeStart`, double-jump bonus never consumed); `DodgeCancel` gated out for `Type=="Dive"`; server entry-gated (`ActiveDives` token-guarded landing watch, no distance budget) + `RATES.Dive`; single anim source `Movement.Objects.Movement.Animations.Dive` (no fallback chain). Anim moved per-weapon: `RS.Animations.Weapons.<Weapon>.Movement.Dive` (id 98262978311334), central raw kept as fallback only.
 - **2026-09-25 — Q nose-dive (BUILT):** air-dash pitch unclamped (`math.max(0,LookY)` -> raw `LookY`), `AirDodgeCamUpAngle` renamed `AirDodgeCamPitchAngle`. Nose-down Q = regular directional dash along look, dive never lived on Q.
 - **2026-09-25 — Wall bounce stub (vault only):** contact + held `Space >= ~0.12s` → weak `W` jump (`~0.55x` fwd/up, same flat+decay tail, no hop). Tap-`Space` while running stays full `Jump`.
+- **2026-10-26 — Zipline/rail proto (Mechanic 9):** snap math validated as orthogonal projection — `Att1-Att0` axis, HRP projection (hitbox = detect only), **segment clamp**, rope-frame offsets (zip down / rail up), per-frame LV correction to stay on the line. Beams zipline-only, rails modelled by hand. Math lock only, build not started.
+- **2026-11-01 — Detector regression fix (first playtest — zero bounces):** Cline's edit to `Animate.client.lua` had moved the landing stamp INSIDE the dive-teardown branch only (a normal freefall landing never stamped `JustLandedAt`/`LastFallSpeed`, so `InWindow()` was always false) and read `LastFallSpeed` from live velocity AT the Landed frame (already arrested by the ground, ~0, failing the threshold even on the dive path). His `CharacterAdded` "re-connect" block was dead twice over: StarterCharacterScripts re-run per character (the connection dies with the old script before firing) and it held a stale `object.char`. Fix: restored the unconditional stamp BEFORE dive teardown (`OnLanding` stays after), restored the airborne Heartbeat sampler as the fall-speed source (live-velocity fallback kept for teleport-land edge), deleted the dead block. DO NOT re-nest the stamp under any branch; DO NOT re-read fall speed from a Landed-frame velocity.
+- **2026-11-01 — Stamina removed from Ground Bounce (user decision):** no cost at all. Removed at every site: Keybinds gate `CheckStamina` call, `MovementServer` `ManageStamina` charge, the shared `GetStaminaCost` function, the 4 `Data.lua` stamina keys, and both helper branches (`Helpful.ManageStamina`, `ClientHelpfull.CheckStamina`). The `explicitCost` param was deleted from both helper signatures as dead code (reintroduce it if a variable-price action ever returns). The helpers' fall-through trap still stands for every OTHER costing action.
+- **2026-11-01 — Balance: `FallThreshold` 40 → 25, `LandingWindow` 0.12 → 0.3 (kept from Cline), `Duration` 0.5:** lower floor so a moderate fall can bounce; window widened because 0.12s was near-unreactable for a human. Validator reads both from the same flat Data keys — no fork.
+- **2026-11-01 — `GroundBounceDebug` test flag:** `Data.GroundBounceDebug = true` gates ALL bounce telemetry — client no-bounce reason telegraph for any M1 within 0.6s of landing, `[GroundBounce] fired (fall N)` confirmation in `Start`, validator `warn` with reason on every server block. Flip to `false` before release; no other silencing path.
 
 ## Mechanic 5 — Diving — Own Mechanic, E key + Falling gate (2026-09-25 update, merged from Dodge Floaty doc)
 
@@ -185,8 +217,26 @@ Build shape: throttled (~0.1s) Heartbeat poll in `Animate.client.lua` next to `S
 
 Verify: DoubleJump → one-shot → loop eases in → holds till `Landed` (test AGL10 vs 99, hang differs); Wallhop → loop, no double-play on spam; air dodge/Dive never show the loop mid-mover; missing-weapon fallback silent. Intent: this chunk (bounce, roll, dive, InAir floor) ships before any new mechanics.
 
+## Mechanic 9 — Zipline & Rail Ride (proto math locked 2026-10-26 — design check passed, build not started)
+
+Catch a rope/rail with a raycast against an oversized hitbox part (bigger than the rope = easy catch), snap onto the line, ride it with a `LinearVelocity`. **Beams render zipline ropes ONLY** — their `Attachment0/1` double as the math anchors; **rails are hand-modelled geometry** (no beam). Greenfield: no zip/rail code anywhere in `src/` (grep-verified 2026-10-26).
+
+**Shared snap math — orthogonal projection (vector rejection), validated 2026-10-26:**
+
+- **Axis** from the beam attachments: `dir = (att1.WorldPosition - att0.WorldPosition)` normalized, degenerate guard `length < 1e-4`. `WorldPosition`, never `Position` (parent-relative).
+- **Hitbox for DETECTION, HRP for PROJECTION.** The fat hitbox raycast decides *that* you caught the line; project `v = HRPpos - a0`, never the surface contact — contact injects a hitbox-radius bias along the line.
+- **Segment clamp:** `t = math.clamp(v:Dot(dir), 0, length)`. Unclamped = projection past the anchors (ride out through the end post). Clamping also gives free end-detection: `t >= length` → detach/handoff.
+- **Foot of perpendicular:** `snap = a0 + dir * t` (≡ contact − `P` before clamping). `P = v - dir * v:Dot(dir)` is the shortest-distance vector; `|P|` = clearance to the line.
+- **Offsets ride the rope frame, not world-down** (world-down changes clearance with rope angle and clips through steep ropes): `side = dir × yAxis` (fallback `dir × xAxis` near-vertical), `frameUp = side × dir` — zipline start `snap - frameUp * ZipHangerOffset` (hang below), rail start `snap + frameUp * RailSeatOffset` (sit on top).
+- **Travel direction chosen explicitly:** rails fixed by design (`Att0` = route start), ziplines by lower end or entry (`approachVel:Dot(dir) < 0` → flip). Decides which clamp end is the exit.
+- **Entry snap is one-shot; staying on the line needs a per-frame correction.** Heartbeat reproject, fold `perpError * RailCorrectionGain` into the `LinearVelocity` (tangential speed + restoring term) — house LV pattern, validator budgets stay coherent.
+- **Curved rails:** same math per segment on a polyline (keep the candidate with in-range `t` and min `|P|`); splines only when polylines aren't enough.
+
+**Shape (tentative):** new `Movement/Mechnanics/Zipline.lua` (shared snap core, zip/rail modes), `Data.lua` knobs (`ZipHangerOffset, RailSeatOffset, RailCorrectionGain, ZipSpeed, RailSpeed, ZipEndDetach`), `MovementServer` mirror + `MovementValidator RATES.Zipline/RailRide`. Open: entry input (raycast catch vs `Touched`), flow hook (a ride is not a jump — where does momentum mint?), gates vs `Dodging/WallRunning/Climbing` (assume blocked like other movers).
+
 ## Open Knobs / Flags
 
+- **`GroundBounceDebug` must be flipped to `false` before release** — it prints client telegraph + server block warnings to the output log. It is the ONLY silencing path (no other gate).
 - Roll stamina refund is unconditional → roll becomes reliable stamina regen on cooldown; one knob (`RollStaminaRestore`) if it needs gating later.
 - Roll key context-split could get confusing mid-flow; if it feels bad, the resolution is simply routing grounded-Q-always → roll (would functionally replace the ground dodge).
 - Bounce `SpeedCap` must stay inside the validator budget or it trips the speed-validation family.

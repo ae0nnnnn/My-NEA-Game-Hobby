@@ -6,15 +6,18 @@ local NPC_Info = {}
 --- RaceInfo species key -- nothing consumes this field yet, and passing it to
 --- RaceInfo.GetRaceInfo would return nil. If it ever gets consumed, use a
 --- species key ("Human", "Elven", "Dullahan", "Seraphim", "Arch-Draculain")
---- or add a matching species entry to RaceInfo.
+--- or add a matching species entry to RaceInfo. (going to be added later so when npcs spwan we use the loadrce function in accesory module (Once it can handle npcs))
 
 local info = {
 	["TestNPC"] = {
-		Difficulty = "SmallFry",
+		Difficulty = "Boss",
 		Race = "Anomaly",
 		MobType = "Humanoid",
-		Element = "Astral",
-		Health = 100000,
+		Element = "Time",
+		Health = 5000,
+		-- Fraction of MaxHealth at which npc.new's HealthChanged trigger fires
+		-- ProgressPhase (nothing -> Mode1 happens on aggro; this steps -> Mode2).
+		Phase2At = 0.5,
 		Skills = {},
 		Talents = {},
 		Drops = {},

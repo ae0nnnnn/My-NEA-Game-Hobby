@@ -1,5 +1,3 @@
---TODO: Create a item type that i can use  akso nake tghat that ra	ther than going to the data manager directly it uses the player obj instead
---TODO: make cacrual UIDs rather than random num concationation
 local InventoryManager = {}
 local RS = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -25,6 +23,12 @@ local ItemModelFolder = Models.Items
 local ActiveItemFolder = workspace.ActiveItems
 
 local VFX_GROUP = "VFX_Models"
+local PILE_RADIUS = 8
+
+local BOB_HEIGHT = 0.25 -- slow small
+local BOB_SPEED = 0.9 -- ~7s cycle
+
+
 
 InventoryManager.OrphanedItems = {} :: { [string]: Template.ItemData }
 
@@ -240,8 +244,7 @@ function InventoryManager.DropItem(obj: ServerTypes.PLR, uid: string, count: num
 		dropUID = entry.UID
 	end
 
-	-- grouping: merge into nearby pile if same Name and space
-	local PILE_RADIUS = 8
+
 	local pileUID: string? = nil
 	local pilePart: MeshPart? = nil
 	if info and info.StackType == "Stackable" then
@@ -324,11 +327,9 @@ function InventoryManager.DropItem(obj: ServerTypes.PLR, uid: string, count: num
 	droppedItem.CanQuery = true
 	droppedItem.Parent = ActiveItemFolder
 	Model:Destroy()
+	
 
-	local BOB_HEIGHT = 0.25 -- slow small
-	local BOB_SPEED = 0.9 -- ~7s cycle
 	local startCF = droppedItem.CFrame
-	local RS = game:GetService("RunService")
 	local conn: RBXScriptConnection? = nil
 	conn = RS.Heartbeat:Connect(function()
 		if not droppedItem.Parent or not InventoryManager.OrphanedItems[dropUID] then
@@ -337,7 +338,7 @@ function InventoryManager.DropItem(obj: ServerTypes.PLR, uid: string, count: num
 		end
 		droppedItem.CFrame = startCF * CFrame.new(0, math.sin(tick() * BOB_SPEED) * BOB_HEIGHT, 0)
 	end)
-	task.delay(300, function()
+	task.delay(250, function()
 		if conn then conn:Disconnect() conn = nil end
 		if InventoryManager.OrphanedItems[dropUID] then
 			InventoryManager.OrphanedItems[dropUID] = nil

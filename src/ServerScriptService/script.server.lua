@@ -33,6 +33,8 @@ local pain = npc.new("TestNPC") -- SmallFry (solo for regen/casting tests; uncom
 -- 	packMemberNpc:Start()
 -- end
 if pain then pain:Start() end
+local hum = pain.Character:FindFirstChild("Humanoid") :: Humanoid
+hum.Health = 2600
 -- if elite then elite:Start() end
 -- if boss then boss:Start() end
 print("DEBUG solo SmallFry spawned (tier lineup commented out for regen tests)")

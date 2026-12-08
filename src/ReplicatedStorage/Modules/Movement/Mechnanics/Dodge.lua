@@ -66,6 +66,36 @@ end
 local DodgeCoolDowns = {}
 local CancelCoolDown = {}
 
+-- Astral Mode2 double-dodge (user spec 2026-11-12): per-object charge bank.
+-- 2 banked -> dodge #1 free -> dodge #2 free -> #2's Stop stamps the normal
+-- Data.DodgeCooldown -> expiry refills BOTH; DodgeCancel refunds exactly 1.
+-- While a charge remains the fixed cooldown gate below is bypassed; non-
+-- Astral elements never touch this table (their gate stays byte-for-byte).
+local DodgeCharges = {}
+
+-- Stop-ownership tokens: every committed Dodge() claims the next token (see
+-- the assignment at `MovementObj.InfoTable.Dodge.Stop = Stop`). A Stop whose
+-- token no longer matches was superseded by a newer dodge -- back-to-back
+-- charges can commit in the frame between the previous dodge's budget clear
+-- and its stop task -- and must not touch shared state (see Stop below).
+local StopGens = {}
+
+-- Bank size for the Astral Mode2 charge model, read from the moveset the
+-- same lazy/pcall-safe way B6 reads SpotDuration (Ut.CONFIG.DodgeCharges,
+-- exposed Astral.DodgeCharges -- no Data.lua field, plan A3 lock). Returns
+-- nil when the char is not Astral Mode2 (or the moveset failed to load),
+-- which selects the classic single-dodge cooldown path everywhere below.
+local function AstralDodgeCharges(char): number?
+	if char:GetAttribute("Element") ~= "Astral" or not char:GetAttribute("Mode2") then
+		return nil
+	end
+	local moveset = require(RSModules.Skills.ClientSkillMasterController).GetMoveset("Astral")
+	if moveset and type(moveset.DodgeCharges) == "number" and moveset.DodgeCharges >= 1 then
+		return math.floor(moveset.DodgeCharges)
+	end
+	return nil
+end
+
 local function SetIntent(char, intent)
 	if not RunService:IsServer() then return end
 	local SSModules = game:GetService("ServerStorage").Modules
@@ -75,18 +105,46 @@ end
 
 
 
+-- Astral Mode2 dash DISTANCE multiplier (Ut.CONFIG.DodgeDistanceMult).
+-- Lazy read in the same shape as AstralDodgeCharges below: nil unless the
+-- char is Astral Mode2 (or the moveset failed to load), which selects the
+-- plain dodge speed everywhere else. The NUMBER lives in the moveset because
+-- plan A3 forbids Astral fields on Movement/Data.lua.
+local function AstralDashDistanceMult(char: Model): number?
+	if char:GetAttribute("Element") ~= "Astral" or not char:GetAttribute("Mode2") then
+		return nil
+	end
+	local moveset = require(RSModules.Skills.ClientSkillMasterController).GetMoveset("Astral")
+	if moveset and type(moveset.DodgeDistanceMult) == "number" and moveset.DodgeDistanceMult > 0 then
+		return moveset.DodgeDistanceMult
+	end
+	return nil
+end
+
 local function CalculateDodgeSpeed(MovementObj: ClientTypes.MovementObj, isAir: boolean): number?
     local char = MovementObj.char
     if not char then return nil end 
-    local Element = char:GetAttribute("Element")
     -- AGL-scaled (softly) via SpeedMods, honoring the DodgeSpeedMultiplier attribute.
     -- NO HARD CEILING (2026-10-20): the MaxDodgeSpeed cap was removed -- it
     -- truncated the peak and ATE the player's carried speed instead of using
     -- it, which read as a speed loss mid-dodge (not smooth). The only ceiling
     -- left is the sprint-factor clamp in the peak math (MAX_SPEED_FACTOR).
     local baseSpeed = SpeedMods.GetDodgeSpeed(char)
-    if Element == "Astral" and char:GetAttribute("Mode2") then
-        baseSpeed = baseSpeed * 2
+   
+    -- Astral Mode2 DISTANCE buff (2026-11-12): the old 2x Astral mult was
+    -- removed 2026-11-09 so that SPEED would be conveyed by the flicker ->
+    -- invis -> viewport clones -> flicker in sequence instead. That still
+    -- holds, so what came back is only a small distance nudge -- user: "we
+    -- are buffing the distance moved by the Astral Dash by a bit to give
+    -- them more space since it looks like the front and back where squished
+    -- in" (Ut.CONFIG.DodgeDistanceMult, 1.15 TBD). It rides THIS function
+    -- on purpose: the client's reported peak and MovementServer's legitPeak
+    -- budget are both built from CalculateDodgeSpeed, so they move together
+    -- and the anti-cheat needs no edit. (Dive.lua also calls this fn --
+    -- pre-existing behaviour, unchanged.)
+    local astralDistMult = AstralDashDistanceMult(char)
+    if astralDistMult then
+        baseSpeed = baseSpeed * astralDistMult
     end
    
     if isAir then
@@ -145,7 +203,7 @@ local function Get3DMovement(MovementObj: ClientTypes.MovementObj)
     return Vector3.zero
 end
 
-function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
+function Dodge.Dodge(MovementObj: ClientTypes.MovementObj, isBoost: boolean?)
     if not MovementObj or not MovementObj.char or MovementObj:IsDodgeLike() then
         return
     end
@@ -158,7 +216,32 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
     local hum = char:FindFirstChildOfClass("Humanoid")
     local isServer = RunService:IsServer()
 
-    if DodgeCoolDowns[MovementObj] and os.clock() - DodgeCoolDowns[MovementObj] < MovementData.Data.DodgeCooldown then
+    -- Claim this call's Stop token now; StopGens is only bumped at the Stop
+    -- assignment below, so a rejected dodge never invalidates the running
+    -- one's Stop.
+    local myGen = (StopGens[MovementObj] or 0) + 1
+
+    -- Entry gate: Astral Mode2 draws from the charge bank instead of the
+    -- fixed cooldown -- while a charge remains the dodge is free (the second
+    -- charge is what arms the cooldown: Stop() always stamps, and the bank
+    -- refills to full when that stamp ages past Data.DodgeCooldown). Bank
+    -- empty + cooldown still running = reject. Every other element takes the
+    -- original single-cooldown check verbatim.
+    local chargeToConsume = false
+    local astralCharges = AstralDodgeCharges(char)
+    if astralCharges then
+        local have = DodgeCharges[MovementObj]
+        if have == nil then have = astralCharges end
+        local stamp = DodgeCoolDowns[MovementObj]
+        if have < astralCharges and (not stamp or os.clock() - stamp >= MovementData.Data.DodgeCooldown) then
+            have = astralCharges -- cooldown expiry refills BOTH charges
+        end
+        if have <= 0 then
+            return -- bank empty: the second dodge's cooldown is still running
+        end
+        DodgeCharges[MovementObj] = have
+        chargeToConsume = true -- committed below (at the Dodging flag set)
+    elseif DodgeCoolDowns[MovementObj] and os.clock() - DodgeCoolDowns[MovementObj] < MovementData.Data.DodgeCooldown then
         return
     end
     if not HRP or not hum then
@@ -231,6 +314,13 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
     end
     MovementObj.IsActing.Dodging = true
     SetIntent(char, "Dodge")
+    -- Dodge committed (every kind -- ground/air/spot all pass through here):
+    -- spend the Astral charge the gate above reserved. Early returns between
+    -- the gate and this line (stamina, attributes, zero-direction air) never
+    -- consume.
+    if chargeToConsume then
+        DodgeCharges[MovementObj] = (DodgeCharges[MovementObj] or 0) - 1
+    end
 
     if isAir then
         if HeldKey == nil or HeldKey == "None" then HeldKey = "W" end
@@ -263,7 +353,7 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
             -- Spot dodge: no mover, no peak -- the server only needs the
             -- retained speed for its travel budget.
             if not isServer then
-                MovementObj:ServerRequest("Dodge", retained.Magnitude)
+                MovementObj:ServerRequest("Dodge", retained.Magnitude, nil, isBoost)
             end
         end
     end
@@ -325,6 +415,23 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         -- (ground 0.44, air 0.49). The old accel + 0.07 + decay cut the writer
         -- ~0.04s early, freezing the LV on a stale hover velocity (the air stall).
         local totalDur = cruiseEnd + decay
+        -- Astral travel window (user 2026-11-12: "increase the duration
+        -- of the whole dash to 0.8 seconds ... only the Astral Dodge" --
+        -- first cut 0.8, now 0.4 per playtest compression 0.8 -> 0.6 ->
+        -- 0.4): Mode2 ground/air runs Ut.CONFIG.DodgeDuration
+        -- (Astral.DodgeDuration) instead of the generic 0.40/0.49. This
+        -- block is travel-only (spot never enters the mover above), and
+        -- stopDur below reads the SAME field, so the mover, the budget
+        -- window and Stop() all end together. Included on the NPC/server
+        -- path -- same lazy GetMoveset read B6 uses for SpotDuration.
+        -- Astral travel window ONLY for boost dodge (hold Q): tap Q uses
+        -- generic durations but keeps the distance multiplier.
+        if isBoost and char:GetAttribute("Element") == "Astral" and char:GetAttribute("Mode2") then
+            local moveset = require(RSModules.Skills.ClientSkillMasterController).GetMoveset("Astral")
+            if moveset and moveset.DodgeDuration then
+                totalDur = moveset.DodgeDuration
+            end
+        end
         local retainedMag = retained.Magnitude
         local basePeak = DodgeSpeed * MovementData.Data.DodgePeakScale * speedFactor
         -- NO CAP (2026-10-20): the MaxDodgeSpeed ceiling is gone. The peak is
@@ -337,7 +444,7 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         if not isServer then
             -- Report the peak we actually used: the server's travel budget is
             -- built from it (the cap that used to hide the gap is gone).
-            MovementObj:ServerRequest("Dodge", retained.Magnitude, peak)
+            MovementObj:ServerRequest("Dodge", retained.Magnitude, peak, isBoost)
         end
 
         -- Air specific: gravity and launch dir (pitch up-only)
@@ -376,6 +483,13 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
 
         -- Flat hold (curve archived 2026-10-15, see DodgeCurve_ARCHIVE.lua):
         -- full peak for the whole window. Handoff + glide keeper do the easing.
+        -- Velocity is set ONCE and never re-aimed -- clone-only redesign
+        -- (2026-11-12): Astral Mode2's zigzag lives entirely in the
+        -- afterimage clones (Astral.Dodge), so every
+        -- dodge travels straight forward at its peak -- the old B1
+        -- segment steerer is gone (Astral Mode2's peak carries the small
+        -- DodgeDistanceMult distance buff; nothing re-aims it). NPCs (server) / S-A-D / spot all
+        -- unchanged: they were straight already.
         lv.VectorVelocity = launchDir * peak + gravityCounter
 
         -- Flat hold (curve archived 2026-10-15): velocity is set once above;
@@ -413,6 +527,10 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         -- which already cleared at DashDur = the mover's end.)
         local budgetWindow = totalDur
         task.delay(budgetWindow, function()
+            -- Token check: a newer dodge claimed the shared flag (back-to-
+            -- back charges committing in this window) -- the clear belongs
+            -- to ITS budget window, not this stale one.
+            if StopGens[MovementObj] ~= myGen then return end
             if MovementObj.IsActing.Dodging then
                 MovementObj.IsActing.Dodging = false
                 SetIntent(char, "None")
@@ -427,6 +545,27 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
     end
 
     local function Stop(reason: string?)
+        -- Superseded stop (token mismatch): a newer Dodge() claimed the token
+        -- at its assignment below, so every shared field this closure could
+        -- touch -- Dodging flag, intent, flow, camera, InfoTable conns, wall
+        -- chain, glide keeper -- now belongs to THAT dodge. Tear down only
+        -- what THIS call owns (its animation track, its mover, its aligner),
+        -- refresh the cooldown stamp (a finished dodge always arms the
+        -- refill) and leave everything else alone. Reached by the old dodge's
+        -- pending stopDur task after a cancel-then-redodge; the instances
+        -- below were already destroyed by the cancel's full teardown, which
+        -- is why the track ops are pcall'd (Instance:Destroy itself is
+        -- idempotent).
+        if StopGens[MovementObj] ~= myGen then
+            if DodgeAnim then
+                pcall(function() DodgeAnim:Stop() end)
+                pcall(function() DodgeAnim:Destroy() end)
+            end
+            if lv then lv:Destroy(); lv = nil end
+            if algin then algin:Destroy(); algin = nil end
+            DodgeCoolDowns[MovementObj] = os.clock()
+            return
+        end
         -- Don't early-return on Dodging flag alone — the budget window may have
         -- cleared it while the mover/tail still needs cleanup.
         if not MovementObj.IsActing.Dodging and not lv and not algin then return end
@@ -538,6 +677,9 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
     end
 
     MovementObj.InfoTable.Dodge.Stop = Stop
+    -- Token claim: from HERE on this closure is the CURRENT Stop; older
+    -- closures still pending see the mismatch above and take the stale path.
+    StopGens[MovementObj] = myGen
 
     local dodgeType = MovementObj.InfoTable.Dodge.Type
     -- Mirrors totalDur above (curve-completion): spot 0.40 (SpotDodgeDuration,
@@ -548,6 +690,29 @@ function Dodge.Dodge(MovementObj: ClientTypes.MovementObj)
         then MovementData.Data.DodgeCruiseEnd
             + (MovementData.Data.AirDodgeDuration - MovementData.Data.DodgeAccelTime - 0.07)
         else (MovementData.Data.DodgeCruiseEnd + MovementData.Data.DodgeDecayTime)
+    -- B6 / travel window (astral-zigzag-dodge): Astral Mode2 windows are
+    -- moveset-owned (Ut.CONFIG -- no Data.lua fields) and both sides read
+    -- the SAME fields: spot -> Astral.SpotDuration, travel -> Astral.
+    -- DodgeDuration (0.8s ask 2026-11-12, now 0.4 -- playtest compression
+    -- 0.8 -> 0.6 -> 0.4).
+    -- The server mirror reads them for its i-frame window (MovementServer
+    -- Dodge handler -> BlockModule.Dodging), so client state and server
+    -- iframes stay locked together. Runs for NPCs too: Dodge executes
+    -- server-side there and the attribute gate is the same.
+    -- Astral travel window ONLY for boost dodge (hold Q): tap Q uses
+    -- generic durations but keeps the distance multiplier.
+    if isBoost and char:GetAttribute("Element") == "Astral" and char:GetAttribute("Mode2") then
+        local moveset = require(RSModules.Skills.ClientSkillMasterController).GetMoveset("Astral")
+        if moveset then
+            if dodgeType == "SpotDodge" then
+                if moveset.SpotDuration then
+                    stopDur = moveset.SpotDuration
+                end
+            elseif moveset.DodgeDuration then
+                stopDur = moveset.DodgeDuration
+            end
+        end
+    end
     task.delay(stopDur, function()
         Stop()
     end)
@@ -575,10 +740,40 @@ function Dodge.DodgeCancel(MovementObj: ClientTypes.MovementObj)
 
     DodgeCancelAnim:Play()
     CancelCoolDown[MovementObj] = cooldownTime
-    DodgeCoolDowns[MovementObj] = 0
+    -- Astral Mode2 bank (user spec 2026-11-12): cancel refunds EXACTLY ONE
+    -- charge (clamped to the bank size) and must NOT zero the cooldown
+    -- stamp -- zeroing would age the stamp out instantly and refill BOTH
+    -- charges, i.e. refresh two dodges. The stamp stays where the cancelled
+    -- dodge's Stop put it; the bank gate alone decides the next dodge.
+    -- Every other element keeps the original zeroing verbatim.
+    local astralRefundMax = AstralDodgeCharges(char)
+    if astralRefundMax then
+        DodgeCharges[MovementObj] = math.min((DodgeCharges[MovementObj] or 0) + 1, astralRefundMax)
+    else
+        DodgeCoolDowns[MovementObj] = 0
+    end
 
     if not isServer then
         MovementObj:ServerRequest("DodgeCancel")
+    end
+end
+
+-- Get current dodge charges for a MovementObj (Astral Mode2 uses charge bank)
+function Dodge.GetDodgeCharges(MovementObj)
+    local char = MovementObj and MovementObj.char
+    if not char then return 0 end
+    local astralCharges = AstralDodgeCharges(char)
+    if astralCharges then
+        local have = DodgeCharges[MovementObj]
+        if have == nil then have = astralCharges end
+        local stamp = DodgeCoolDowns[MovementObj]
+        if have < astralCharges and (not stamp or os.clock() - stamp >= MovementData.Data.DodgeCooldown) then
+            have = astralCharges
+        end
+        return math.max(0, have)
+    else
+        -- Non-Astral: 1 if cooldown ready, 0 if not
+        return (DodgeCoolDowns[MovementObj] and os.clock() - DodgeCoolDowns[MovementObj] < MovementData.Data.DodgeCooldown) and 0 or 1
     end
 end
 

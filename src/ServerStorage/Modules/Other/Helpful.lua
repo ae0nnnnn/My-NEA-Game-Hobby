@@ -23,10 +23,23 @@ local function BlockingModule()
 	end
 	return _BlockingModule
 end
+
+-- Lazy for the SAME reason: PassiveManger top-level-requires this module, so
+-- a top-level require here would be a hard cycle (BlockModule already sits
+-- in the middle of that triangle: BlockModule -> PassiveManger -> here).
+local _PassiveManger: any = nil
+local function Passive()
+	if _PassiveManger == nil then
+		_PassiveManger = require(script.Parent.Parent.Combat.PassiveManger)
+	end
+	return _PassiveManger
+end
 local Combat_Data = require(SSModules.Combat.Data.CombatData)
 local SkillInfo = require(SSModules.Dictionaries.SkillInfo)
+-- Top-level-safe: IntentService requires nothing at load (it pcall-requires
+-- Objects.plr lazily). Feeds the defensive-passive hook the attacker intent.
+local IntentService = require(SSModules.Combat.IntentService)
 
--- Tables
 local Welds = Combat_Data.Welds
 local EquipAnims = Combat_Data.EquipAnims
 local UnEquipAnims = Combat_Data.UnEquipAnims
@@ -35,7 +48,6 @@ local BlockingAnims = Combat_Data.BlockingAnims
 local EquipDebounce = Combat_Data.EquipDebounce
 local WeaponsWeld = RS.Welds.Weapons
 
--- Constants
 local k = 0.02 -- This is the rate of the drop off for DEX Crit Rate Scaling
 local BaseCritRate = 0.15 -- Base Crit Rate %
 local MaxCritRate = 0.45 -- Max Crit Rate % given by DEX Points
@@ -71,16 +83,32 @@ function module.DamageDealer(char :Model, damage)
 	end
 end
 
-function module.ChangeWeapon(plr, char, torso)
+-- preserveState (Time Mode1 R only): a mid-combat utility swap must not reset
+-- the combat/mode/stun attributes it is dispatched under. Clears skipped when
+-- true: Stunned (swap is usable while stunned), Swing/Attacking (recovery
+-- timing stays intact), Mode1/Mode2 (re-dispatch reads them after the swap).
+-- Note the internal CheckForAttributes tail below is then often skipped too
+-- (it gates on attack/swing/stun) -- callers owning preserveState also own
+-- anim stops, EquipDebounce and the Equipped restore.
+function module.ChangeWeapon(plr, char, torso, preserveState: boolean?)
+	-- Gate FIRST: when preserveState=true, skip attack/swing/stun checks (caller owns those).
+	-- Always gate ragdoll, blocking, dodging, sprinting.
+	if module.CheckForAttributes(char, not preserveState, not preserveState, not preserveState, true, nil, true, true, true) then
+		return false
+	end
+
+	-- Gate passed: commit state changes
 	char:SetAttribute("Equipped", false)
-	char:SetAttribute("Combo", 1)
-	char:SetAttribute("Stunned", false)
-	char:SetAttribute("Swing", false)
-	char:SetAttribute("Attacking", false)
+	if not preserveState then
+		char:SetAttribute("Combo", 1)
+		char:SetAttribute("Stunned", false)
+		char:SetAttribute("Swing", false)
+		char:SetAttribute("Attacking", false)
+		char:SetAttribute("Mode1", false)
+		char:SetAttribute("Mode2", false)
+	end
 	char:SetAttribute("IsBlocking", false)
 	char:SetAttribute("HoldingBlock", false)
-	char:SetAttribute("Mode1", false)
-	char:SetAttribute("Mode2", false)
 	char:SetAttribute("Parrying", false)
 	char:SetAttribute("Sprinting", false)
 
@@ -96,17 +124,12 @@ function module.ChangeWeapon(plr, char, torso)
 		Weapon[currentWeapon].SecondWeld.Part0 = char["Left Arm"]
 		Weapon[currentWeapon].SecondWeld.Part1 = Weapon[currentWeapon].SecondWeapon
 	end
-
 	
 	Welds[plr] = WeaponsWeld[currentWeapon].IdleWeaponWeld:Clone()
 
 	Welds[plr].Parent = torso
 	Welds[plr].Part0 = torso
 	Welds[plr].Part1 = Weapon[currentWeapon]
-
-	if module.CheckForAttributes(char, true, true, true, true, nil, true, true, true) then
-		return
-	end
 
 	if EquipAnims[plr] then
 		EquipAnims[plr]:Stop()
@@ -122,8 +145,8 @@ function module.ChangeWeapon(plr, char, torso)
 	end
 
 	EquipDebounce[plr] = false
+	return true
 end
-
 function module.CheckInFront(char, enemyChar)
 	local enemyHRP = enemyChar.HumanoidRootPart
 	local attackDirection = (char.HumanoidRootPart.Position - enemyHRP.Position).Unit
@@ -333,6 +356,15 @@ function module.CheckForStatus(
         end
     end
 
+    -- Defence resolved: one hook for every attacker path (M1, SlashStorm,
+    -- future skills) -- skill files never call this themselves. Allowlist
+    -- filtering happens inside DefensivePassive. Intent = what the attacker
+    -- was doing ("SlashStorm", "Swing") so passives can branch per skill.
+    -- Lazy require: see Passive() above for the cycle.
+    if stop then
+        Passive().DefensivePassive(char, eChar, Result, blockingDamage, IntentService.GetIntent(char, npc))
+    end
+
     -- Armour eats stun, never damage: callers still apply DamageDealer on
     -- these results and skip the Stun call. Evaluated last so parry / block /
     -- dodge (the harder reads) win. checkForHyprArmour = false pierces both
@@ -357,7 +389,11 @@ end
 
 
 
-function module.CheckForAttributes(char, attack, swing, stun, ragdoll, equipped, blocking, Dodging, Sprinting, EXSprint)
+-- NEVER reorder the 10 existing params: every caller passes positionally
+-- (documented in the wiki: codebase/src/ServerStorage/Modules/Other/Helpful).
+-- `casting` is append-only #11: it reads the
+-- held-skill window attribute `Casting` (SlashStorm start/cleanup own it).
+function module.CheckForAttributes(char, attack, swing, stun, ragdoll, equipped, blocking, Dodging, Sprinting, EXSprint, casting)
 	local attacking = char:GetAttribute("Attacking")
 	local swinging = char:GetAttribute("Swing")
 	local stunned = char:GetAttribute("Stunned")
@@ -367,6 +403,7 @@ function module.CheckForAttributes(char, attack, swing, stun, ragdoll, equipped,
 	local isDodging = char:GetAttribute("Dodging")
 	local isSprinting = char:GetAttribute("Sprinting")
 	local isEXSprinting = char:GetAttribute("IsEXSprinting")
+	local isCasting = char:GetAttribute("Casting")
 
 	local stop = false
 
@@ -395,6 +432,9 @@ function module.CheckForAttributes(char, attack, swing, stun, ragdoll, equipped,
 		stop = true
 	end
 	if EXSprint and isEXSprinting then
+		stop = true
+	end
+	if casting and isCasting then
 		stop = true
 	end
 	return stop
@@ -651,6 +691,8 @@ function module.ManageCosts(char, skillName)
 end
 
 function module.RefundStamina(char, action)
+	local plr = Players:GetPlayerFromCharacter(char)
+	if not plr then return end 
 	local Stamina = char:GetAttribute("Stamina")
 
 

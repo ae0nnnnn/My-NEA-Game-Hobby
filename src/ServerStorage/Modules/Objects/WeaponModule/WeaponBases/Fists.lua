@@ -9,7 +9,7 @@ local WeaponStats = require(SSModules.Dictionaries.WeaponStats)
 local ServerTypes = require(SSModules.ServerTypes)
 
 local Config = {
-	MaxDurability = 100,
+	MaxDurability = math.huge, -- Fists Cant Break unless the child obj (Guantets) overwrites with the durablity
 	Archetype = "Fist", -- Fists archetype (WeaponStats.LevelDmg["Fist"])
 	BlockDmg = 6.6,
 	DamageType = {

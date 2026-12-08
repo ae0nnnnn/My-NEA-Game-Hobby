@@ -5,7 +5,7 @@ local SS = game:GetService("ServerStorage")
 local SSModules = SS.Modules
 
 local NPC_Class = require(SSModules.Objects.npc)
-local SlashStorm = require(SSModules.Combat.SkillMasterController.WPN.SlashStorm)
+local SlashStorm = require(SSModules.Combat.SkillMasterController.Stats.WPN.SlashStorm)
 
 local char = script.Parent
 local Humanoid = char:FindFirstChildOfClass("Humanoid")

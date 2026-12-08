@@ -36,7 +36,7 @@
 	.Unblock (self: NPC) -> () -- Deactivates blocking via BlockModule; same guards as Block
 	.Dodge (self: NPC) -> () -- Performs a dodge via DodgeModule using this NPC's MovementObj; no-ops if IsTransforming
 	.Parry (self: NPC) -> () -- Attempts a parry via ParryModule; guarded by IsTransforming and CheckForAttributes
-	.Phase2 (self: NPC) -> () -- Triggers a phase 2 transformation via ModeModule; no-ops if already transforming
+	.ProgressPhase (self: NPC) -> () -- Steps one level up the mode ladder (nothing -> Mode1 -> Mode2); no-ops while transforming, on elementless mobs, or at max mode
 	.CancelAttack (self: NPC) -> () -- Cancels the current swing via CombatHelper if Swing attribute is true
 	.CastAblity (self: NPC) -> () -- Stub, not yet implemented (reserved for ability casting)
 	.Climb (self: NPC) -> () -- Stub, not yet implemented (reserved for wall-jump)
@@ -51,6 +51,9 @@ local SS = game:GetService("ServerStorage")
 local RS = game:GetService("ReplicatedStorage")
 
 local SSModules = SS.Modules
+-- Element movesets live in the skill master's Movesets/<Element> tree
+-- (A0 restructure); instance path, so no require-order edge.
+local ElementModules = SSModules.Combat.SkillMasterController.Movesets
 local Dictionaries = SSModules.Dictionaries
 
 local NPC_Dictionary = require(Dictionaries.NPC_Info)
@@ -273,9 +276,9 @@ function npc.new(NpcName: string, char: Model?): NPC
 		self:EquipWeapon()
 
 		if self.Difficulty == "Boss" or self.MobType == "Humanoid" then
-			local elemName = NPCinfo.Element == "Bone" and "Time" or NPCinfo.Element
-			local ElementModule = require(SSModules.Element[elemName])
-			self.Element = ElementModule.new()
+			local elemName = NPCinfo.Element 
+			local ElementModule = require(ElementModules[elemName])
+			self.Element = ElementModule -- A2: plain module, no .new()
 			self.Character:SetAttribute("Element", self.Element.Name)
 		else
 			self.Element = nil
@@ -286,7 +289,7 @@ function npc.new(NpcName: string, char: Model?): NPC
 		local attr = self.Character:GetAttribute("Element")
 		if attr == "Bone" then attr = "Time" end
 		if attr and attr ~= "None" and attr ~= "" then
-			self.Element = require(SSModules.Element[attr]).new()
+			self.Element = require(ElementModules[attr]) -- A2: plain module, no .new()
 			if attr == "Time" then self.Character:SetAttribute("Element", "Time") end
 		else
 			self.Element = nil
@@ -327,6 +330,34 @@ function npc.new(NpcName: string, char: Model?): NPC
 		local hum = self.Character:FindFirstChildOfClass("Humanoid")
 		if hum and _G.WarmUpCombatAnimations then pcall(_G.WarmUpCombatAnimations, hum) end
 	end)
+
+	-- Phase trigger: NPC_Info.Phase2At (fraction of MaxHealth) steps the NPC
+	-- toward its next mode via ProgressPhase. Lives HERE, not in Brain: one
+	-- shared Brain serves every tier (SlashStormSpammer keeps its own) and
+	-- brainedless dummies would never phase -- Phase2At is per-type
+	-- dictionary data like Health. The connection self-destructs once Mode2
+	-- actually latches; Destroy also disconnects it.
+	local phaseAt = (NPCinfo :: any).Phase2At
+	if phaseAt and self.Character then
+		local phaseHum = self.Character:FindFirstChildOfClass("Humanoid")
+		if phaseHum then
+			self._phaseConn = phaseHum.HealthChanged:Connect(function(health)
+				local maxHealth = phaseHum.MaxHealth
+				if maxHealth <= 0 or health / maxHealth > phaseAt then
+					return
+				end
+				self:ProgressPhase()
+				-- Latch ONLY once Mode2 has landed: ProgressPhase may have
+				-- stepped Mode1 instead (aggro never fired) or been swallowed
+				-- by IsTransforming -- latching early would strand the NPC in
+				-- Mode1 with the threshold spent, never reaching Mode2.
+				if self.Character and self.Character:GetAttribute("Mode2") == true and self._phaseConn then
+					self._phaseConn:Disconnect()
+					self._phaseConn = nil
+				end
+			end)
+		end
+	end
 
 	CharToNPC[self.Character] = self
 
@@ -516,6 +547,28 @@ end
 ]=]
 
 function npc:Destroy()
+	if self._cleaned then
+		return
+	end
+	self._cleaned = true
+
+	-- Element teardown FIRST, while self.Element and self.Character are both
+	-- still intact. Destroy is reached from player-facing cleanup today and
+	-- will also be the phase-transition path (recreate-per-phase), so this
+	-- single hook covers both -- same shape as plr.Cleanup's hook. Destory
+	-- itself is idempotent, so a caller that already tore the element down
+	-- reaching here is harmless.
+	if self.Element and self.Element.Destory then
+		self.Element:Destory(self.Character)
+	end
+
+	-- Phase2At subscription: must die before table.clear/freeze below, or the
+	-- handler would read cleared fields on a frozen table.
+	if self._phaseConn then
+		self._phaseConn:Disconnect()
+		self._phaseConn = nil
+	end
+
 	-- remove from Pack Tactics group + re-promote
 	local myGroupName: string? = (self :: any)._GroupName
 	if myGroupName and ActiveGroups[myGroupName] then
@@ -693,14 +746,39 @@ function npc:Parry()
 end
 
 --[=[
-	Triggers a phase 2 transformation via ModeModule. No-ops if already transforming.
+	Steps this NPC one level up the mode ladder: nothing -> Mode1 -> Mode2.
+	No-ops while a transform is in flight, on elementless (beast) NPCs, or
+	when already at the max mode -- so callers can fire it freely without
+	skipping rungs. Callers: Brain's Chase.Enter on first aggro (runs the
+	nothing -> Mode1 step), npc.new's Phase2At health trigger (runs the
+	Mode1 -> Mode2 step). Cutscene/other phase fan-out still out of scope.
 	@within NPC
 ]=]
-function npc:Phase2()
-	if self.Character:GetAttribute("IsTransforming") then
+function npc:ProgressPhase()
+	local char = self.Character
+	-- Element guard: beasts (Element = nil) have nothing to transform into,
+	-- and without this every aggro/threshold tick would warn-spam
+	-- Mode_Module's invalid-element path. IsTransforming: the in-flight
+	-- transform owns EquipDebounce; re-entry here must not queue a second.
+	if not self.Element or not char or char:GetAttribute("IsTransforming") then
 		return
 	end
-	ModeModule.Mode2(self)
+	-- Mode2 FIRST, unconditionally: it is the ONLY trustworthy "max rung"
+	-- signal. Helpful.ChangeWeapon blanket-clears Mode1=false on every weapon
+	-- swap -- including inside Mode2's own marker callback, which then sets
+	-- Mode2=true -- so a fully-phased NPC reads Mode1=false, Mode2=true.
+	-- Checking Mode1 first misreads that as rung 0 and re-fires ModeModule.Mode1
+	-- (the "boss drops straight back to Mode1 right after phasing" bug: next
+	-- damage tick or Chase re-aggro). Mode1 alone only means "Mode1 completed
+	-- and no later weapon swap cleared it".
+	if char:GetAttribute("Mode2") then
+		return
+	end
+	if not char:GetAttribute("Mode1") then
+		ModeModule.Mode1(self)
+	else
+		ModeModule.Mode2(self)
+	end
 end
 
 --[=[

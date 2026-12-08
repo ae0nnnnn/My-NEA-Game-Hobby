@@ -7,4 +7,5 @@ realm = "shared"
 [dependencies]
 Signal = "sleitnick/signal@^1"
 Timer = "sleitnick/timer@2.0.0"
+ByteNet = "ffrostflame/bytenet@0.4.6"
 

@@ -1,7 +1,7 @@
 {
-  "totalQuizzed": 133,
-  "correct": 117,
-  "wrong": 16,
+  "totalQuizzed": 161,
+  "correct": 137,
+  "wrong": 24,
   "streak": 1,
   "areas": {
     "luau_types": {
@@ -9,22 +9,113 @@
       "wrong": 5
     },
     "config": {
-      "covered": 20,
+      "covered": 28,
       "wrong": 0
     },
     "codebase": {
-      "covered": 95,
-      "wrong": 11
+      "covered": 115,
+      "wrong": 19
     }
   },
   "history": [
+    {
+      "date": "2026-11-07",
+      "ts": "2026-11-07T16:31:08",
+      "topic": "HitService PvE bonus chain",
+      "score": "2/2",
+      "weak": [
+        "none"
+      ],
+      "agent": "luna"
+    },
+    {
+      "date": "2026-11-07",
+      "ts": "2026-11-07T15:41:48",
+      "topic": "NPC phase ladder (ProgressPhase) \u2014 mode attribute states",
+      "score": "0/5",
+      "weak": [
+        "ladder-attribute-states",
+        "re-aggro-guard",
+        "phase2-latch",
+        "heal-gate",
+        "phaseconn-placement"
+      ],
+      "agent": "luna"
+    },
+    {
+      "date": "2026-11-06",
+      "ts": "2026-11-06T21:49:50",
+      "topic": "Level System Phase 1 - auto-level placement",
+      "score": "2/2",
+      "weak": [],
+      "agent": "luna"
+    },
+    {
+      "date": "2026-11-06",
+      "ts": "2026-11-06T21:42:26",
+      "topic": "Level System Phase 1 - auto-level flow",
+      "score": "3/3",
+      "weak": [
+        "train-item-explicit-level-control"
+      ],
+      "agent": "luna"
+    },
+    {
+      "date": "2026-11-06",
+      "ts": "2026-11-06T21:29:22",
+      "topic": "Level System Phase 0 - foundation fixes",
+      "score": "3/3",
+      "weak": [],
+      "agent": "luna"
+    },
+    {
+      "date": "2026-11-02",
+      "ts": "2026-11-02T19:09:56",
+      "topic": "combat passive hooks Q1 retake",
+      "score": "1/1",
+      "weak": [
+        "none"
+      ],
+      "agent": "luna"
+    },
+    {
+      "date": "2026-11-02",
+      "ts": "2026-11-02T19:02:16",
+      "topic": "combat passive hooks",
+      "score": "3/4",
+      "weak": [
+        "require-cycle"
+      ],
+      "agent": "luna"
+    },
+    {
+      "date": "2026-11-01",
+      "ts": "2026-11-01T13:17:51",
+      "topic": "GroundBounce landing detector, gate, and stamina removal",
+      "score": "2/4",
+      "weak": [
+        "stamp-ordering-WasDiving-capture",
+        "debug-telegraph-output",
+        "partial-removal-drift"
+      ],
+      "agent": "luna"
+    },
+    {
+      "date": "2026-10-31",
+      "ts": "2026-10-31T14:08:24",
+      "topic": "Ground Bounce landing detector + M1 bounce (Pass 1)",
+      "score": "4/4",
+      "weak": [],
+      "agent": "luna"
+    },
     {
       "date": "2026-10-18",
       "topic": "non-rotational shiftlock (PlayerModule fork)",
       "score": "5/5",
       "weak": [
         "none"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-18",
@@ -32,7 +123,8 @@
       "score": "4/5",
       "weak": [
         "same-side guard rationale"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-18",
@@ -40,7 +132,8 @@
       "score": "4/5",
       "weak": [
         "flow liveness snapshots"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-17",
@@ -48,7 +141,8 @@
       "score": "4/4",
       "weak": [
         "none"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-17",
@@ -56,7 +150,8 @@
       "score": "4/4",
       "weak": [
         "none"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-13",
@@ -64,7 +159,8 @@
       "score": "1/1",
       "weak": [
         "none"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-13",
@@ -72,7 +168,8 @@
       "score": "0/0",
       "weak": [
         "none"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-13",
@@ -80,7 +177,8 @@
       "score": "1/1",
       "weak": [
         "none"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-10",
@@ -88,7 +186,8 @@
       "score": "4/4",
       "weak": [
         "none"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-10",
@@ -96,79 +195,247 @@
       "score": "4/5",
       "weak": [
         "flag-sites"
-      ]
+      ],
+      "agent": "luna"
     },
     {
       "date": "2026-10-07",
       "topic": "roimport-bridge-dualstack",
       "score": "2/2",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "mf-decay-correction",
-      "score": "2/2",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "dodge-momentum-m1-regain",
-      "score": "4/4",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "parry-demons-defensivereact",
-      "score": "4/4",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "proxy-collision-warn-removal",
-      "score": "3/3",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "windup-casing-fix",
-      "score": "3/3",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "reset-yield-dialogue-lock",
-      "score": "4/4",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "statesviewer-cast-armour-gaps",
-      "score": "4/4",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "hypr-parry-cam-shake",
-      "score": "4/4",
-      "weak": []
-    },
-    {
-      "date": "2026-10-07",
-      "topic": "windup marker param + Attachment VFX",
-      "score": "2/3",
-      "weak": [
-        "cancel-attack marker race"
-      ]
+      "weak": [],
+      "agent": "luna"
     }
   ],
   "improvement": [
-    "stunhandler-guard-placement",
-    "bag-respawn-cause",
-    "slashstorm-reconcile",
-    "cancel-attack marker race",
-    "flag-sites",
-    "none",
-    "flow liveness snapshots",
-    "same-side guard rationale"
-  ]
+    "require-cycle",
+    "train-item-explicit-level-control",
+    "ladder-attribute-states",
+    "re-aggro-guard",
+    "phase2-latch",
+    "heal-gate",
+    "phaseconn-placement",
+    "none"
+  ],
+  "byAgent": {
+    "luna": {
+      "totalQuizzed": 161,
+      "correct": 137,
+      "wrong": 24,
+      "streak": 1,
+      "areas": {
+        "luau_types": {
+          "covered": 18,
+          "wrong": 5
+        },
+        "config": {
+          "covered": 28,
+          "wrong": 0
+        },
+        "codebase": {
+          "covered": 115,
+          "wrong": 19
+        }
+      },
+      "history": [
+        {
+          "date": "2026-11-07",
+          "ts": "2026-11-07T16:31:08",
+          "topic": "HitService PvE bonus chain",
+          "score": "2/2",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-11-07",
+          "ts": "2026-11-07T15:41:48",
+          "topic": "NPC phase ladder (ProgressPhase) \u2014 mode attribute states",
+          "score": "0/5",
+          "weak": [
+            "ladder-attribute-states",
+            "re-aggro-guard",
+            "phase2-latch",
+            "heal-gate",
+            "phaseconn-placement"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-11-06",
+          "ts": "2026-11-06T21:49:50",
+          "topic": "Level System Phase 1 - auto-level placement",
+          "score": "2/2",
+          "weak": [],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-11-06",
+          "ts": "2026-11-06T21:42:26",
+          "topic": "Level System Phase 1 - auto-level flow",
+          "score": "3/3",
+          "weak": [
+            "train-item-explicit-level-control"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-11-06",
+          "ts": "2026-11-06T21:29:22",
+          "topic": "Level System Phase 0 - foundation fixes",
+          "score": "3/3",
+          "weak": [],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-11-02",
+          "ts": "2026-11-02T19:09:56",
+          "topic": "combat passive hooks Q1 retake",
+          "score": "1/1",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-11-02",
+          "ts": "2026-11-02T19:02:16",
+          "topic": "combat passive hooks",
+          "score": "3/4",
+          "weak": [
+            "require-cycle"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-11-01",
+          "ts": "2026-11-01T13:17:51",
+          "topic": "GroundBounce landing detector, gate, and stamina removal",
+          "score": "2/4",
+          "weak": [
+            "stamp-ordering-WasDiving-capture",
+            "debug-telegraph-output",
+            "partial-removal-drift"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-31",
+          "ts": "2026-10-31T14:08:24",
+          "topic": "Ground Bounce landing detector + M1 bounce (Pass 1)",
+          "score": "4/4",
+          "weak": [],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-18",
+          "topic": "non-rotational shiftlock (PlayerModule fork)",
+          "score": "5/5",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-18",
+          "topic": "wallrun corner wrap",
+          "score": "4/5",
+          "weak": [
+            "same-side guard rationale"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-18",
+          "topic": "movement speed stack & combat mobility debuff",
+          "score": "4/5",
+          "weak": [
+            "flow liveness snapshots"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-17",
+          "topic": "Caelestia lua config: shimeji migration, R tuxblox, E clash park",
+          "score": "4/4",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-17",
+          "topic": "wl_shimeji Hyprland native install (convert/import/layer-shell)",
+          "score": "4/4",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-13",
+          "topic": "dialogue trust boundary validate before lock",
+          "score": "1/1",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-13",
+          "topic": "hitservice dodge revert - attacker combo intended",
+          "score": "0/0",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-13",
+          "topic": "blockmodule defender weapon ownership",
+          "score": "1/1",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-10",
+          "topic": "game-audit",
+          "score": "4/4",
+          "weak": [
+            "none"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-10",
+          "topic": "dodge-evasive",
+          "score": "4/5",
+          "weak": [
+            "flag-sites"
+          ],
+          "agent": "luna"
+        },
+        {
+          "date": "2026-10-07",
+          "topic": "roimport-bridge-dualstack",
+          "score": "2/2",
+          "weak": [],
+          "agent": "luna"
+        }
+      ],
+      "improvement": [
+        "require-cycle",
+        "train-item-explicit-level-control",
+        "ladder-attribute-states",
+        "re-aggro-guard",
+        "phase2-latch",
+        "heal-gate",
+        "phaseconn-placement",
+        "none"
+      ]
+    }
+  },
+  "lastAgent": "luna"
 }

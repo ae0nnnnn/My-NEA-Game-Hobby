@@ -28,8 +28,11 @@ export type ElementBase<Data = { [string]: any }> = {
 	Innate: ((self: ElementBase<Data>, char: Model) -> ())?,
 	Mode1Init: ((self: ElementBase<Data>, char: Model) -> ())?,
 	Mode2Init: ((self: ElementBase<Data>, char: Model) -> ())?,
-	RevengeCounter: ((self: ElementBase<Data>, char: Model, target: Model) -> ())?,
+	Destory: ((self: ElementBase<Data>, char: Model) -> ())?,
+	GetState: (self: ElementBase<Data>, char: Model) -> { [string]: any }?,
 }
+
+
 
 export type ElementObject = ElementBase<any>
 
@@ -188,7 +191,7 @@ export type ResonatorMethods = {
 	WeaponArt: (self:Resonator) -> (),
 	Taunt: (self:Resonator) -> (),
 	OnM1Hit: (self:Resonator) -> (),
-	DamageDurablity: (self:Resonator) -> (),
+	DamageDurablity: (self:Resonator, Action : string) -> (),
 	BreakWeapon:(self:Resonator) ->(),
 	RepairWeapon:(self:Resonator) ->(),
 	ReturnDmg:(self:Resonator) -> number, --> this might not be need as we just do ResonatorMethods.
@@ -262,7 +265,9 @@ export type PLRData = {
 export type PLRMethods = {
 	Cleanup: (self: PLR) -> (),
 	Destroy: (self: PLR) -> (),
+	ChangeElement: (self: PLR, newElementName: string) -> boolean,
 	IncreaseStat: (self: PLR, statName: string, amount: number) -> (),
+	LevelUp: (self: PLR) -> (),
 	EquipAccessory: (self: PLR, accessoryType: string, accessoryItem: Template.ItemData?) -> (),
 	UnequipAccessory: (self: PLR, accessoryType: string) -> (),
 	FirstMovement: (self: PLR) -> (),
@@ -312,6 +317,8 @@ export type NPCData = {
 	MovementObj: MovementObj,
 	Intent: string,
 	AIObject: {}?,
+	_cleaned: boolean?,
+	_phaseConn: RBXScriptConnection?,
 }
 
 export type NPCMethods = {
@@ -325,7 +332,7 @@ export type NPCMethods = {
 	Unblock: (self: NPC) -> (),
 	Dodge: (self: NPC) -> (),
 	Parry: (self: NPC) -> (),
-	Phase2: (self: NPC) -> (),
+	ProgressPhase: (self: NPC) -> (),
 	CancelAttack: (self: NPC) -> (),
 	CastAblity: (self: NPC) -> (),
 	Climb: (self: NPC) -> (),
@@ -340,9 +347,6 @@ export type NPC = NPCData & NPCMethods
 -- Status check options (combat states)
 ---------------------------------------------
 
--- Options for Helpful.CheckForStatus. All fields optional; nil behaves as
--- true (respect the defence). Pass false to pierce: CheckHyprArmour = false
--- skips SuperArmour too (cascade, no need to set both).
 export type StatusCheckOptions = {
 	CheckBlocking: boolean?,
 	CheckParrying: boolean?,

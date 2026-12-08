@@ -11,7 +11,7 @@ setmetatable(TwinSpears, {__index = Spear})
 
 local Config = {
 	MaxDurability = 150,
-	Archetype = "Med", -- TwinSpears uses MED damage via the Spear base
+	Archetype = "Med", 
 	BlockDmg = 12,
 	DamageType = {
 		Elem = nil,

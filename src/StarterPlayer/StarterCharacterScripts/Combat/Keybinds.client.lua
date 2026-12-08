@@ -188,17 +188,81 @@ end)
 
 
 
+-- Queue boost dodges while Q is held: fire first at threshold, then repeat
+-- every ~0.55s (DodgeCooldown) until released or charges/stamina exhausted.
+-- Dodge.Dodge internally gates on Astral charge bank + stamina.
+local qPressTime = 0
+local qBoostFired = false
+local qHeldConn = nil
+local qRepeatConn = nil
+local qBoostActive = false
+
+local function fireQDodge(isBoost)
+	if not moveentobj then
+		moveentobj = Movement.GetMovementObj(plr)
+	end
+	Dodge.Dodge(moveentobj, isBoost)
+end
+
 uis.InputBegan:Connect(function(input, gp)
     if gp or isActuallyTyping() then return end
 
     if input.KeyCode == Enum.KeyCode.Q then
-		if not moveentobj then 
+		if not moveentobj then
 			moveentobj = Movement.GetMovementObj(plr)
 		end
-		Dodge.Dodge(moveentobj)
+		qPressTime = os.clock()
+		qBoostFired = false
+		qBoostActive = true
+
+		-- First boost at threshold (0.20s)
+		qHeldConn = task.delay(0.20, function()
+			if qPressTime > 0 and qBoostActive and not qBoostFired then
+				qBoostFired = true
+				fireQDodge(true) -- first boost
+
+				-- Repeat queue: fire every DodgeCooldown (~0.55s) while held
+				-- Stop when charges exhausted (Dodge.GetDodgeCharges returns 0)
+				qRepeatConn = task.spawn(function()
+					while qBoostActive do
+						task.wait(0.55) -- Data.DodgeCooldown
+						if not qBoostActive then break end
+						local charges = Dodge.GetDodgeCharges(moveentobj)
+						if charges <= 0 then
+							qBoostActive = false -- exhausted, stop queue
+							break
+						end
+						fireQDodge(true)
+					end
+				end)
+			end
+		end)
     end
 end)
 
+uis.InputEnded:Connect(function(input, gp)
+    if gp or isActuallyTyping() then return end
+
+    if input.KeyCode == Enum.KeyCode.Q then
+		qBoostActive = false
+
+		if qHeldConn then
+			task.cancel(qHeldConn)
+			qHeldConn = nil
+		end
+		if qRepeatConn then
+			task.cancel(qRepeatConn)
+			qRepeatConn = nil
+		end
+
+		if not qBoostFired and qPressTime > 0 then
+			-- Released before threshold = tap (regular dodge)
+			fireQDodge(false)
+		end
+		qPressTime = 0
+		qBoostFired = false
+    end
+end)
 
 
 uis.InputBegan:Connect(function(key, istyping)

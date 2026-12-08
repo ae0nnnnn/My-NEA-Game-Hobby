@@ -97,7 +97,7 @@ end
 -- Corner-probe diagnostics. Prints one summary per wrap attempt plus a line
 -- per candidate that hit, so the probe's behaviour can be read from the
 -- output window instead of guessed at. Set false to silence.
-local DEBUG_CORNER = true
+local DEBUG_CORNER = false
 
 local function GetCachedTrack(MovementObj, Hum, weapon, animType)
 	if not AnimationCache[MovementObj] then
@@ -1241,10 +1241,8 @@ function Wallrun.Jump(MovementObj: ClientTypes.MovementObj)
 	MovementObj.InfoTable.Wallrun._JumpConn = jumpConn
 end
 
--- WALL BOUNCE: holding space while approaching a wall kicks off it in the
--- camera's direction. The run does not have to attach first - this is the
--- "run at a wall and bounce off it" move.
-function Wallrun.Bounce(MovementObj: ClientTypes.MovementObj)
+
+function Wallrun.Bounce(MovementObj: ClientTypes.MovementObj, spaceHeld: boolean?)
 	if not MovementObj or not MovementObj.char then
 		return
 	end
@@ -1257,10 +1255,16 @@ function Wallrun.Bounce(MovementObj: ClientTypes.MovementObj)
 	if MovementObj:IsDodgeLike() then
 		return
 	end
+	
+	if spaceHeld == false then
+		return
+	end
 
 	local char = MovementObj.char
 	local HRP = char:FindFirstChild("HumanoidRootPart")
 	local hum = char:FindFirstChildOfClass("Humanoid")
+	local normal = nil
+	local side  = 0
 	if not HRP or not hum then
 		return
 	end
@@ -1283,23 +1287,37 @@ function Wallrun.Bounce(MovementObj: ClientTypes.MovementObj)
 	end
 	camLook = camLook.Unit
 
-	local hit = Cast.Ray({
+	-- Side rays: exact facing, highest priority (similar to WallChecker)
+	local rightVector = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+	if rightVector.Magnitude > 0.01 then
+		rightVector = rightVector.Unit
+	else
+		rightVector = camLook:Cross(Vector3.new(0, 1, 0)).Unit
+	end
+
+	local LeftResult = Cast.Ray({
 		Origin = HRP.Position,
-		Direction = camLook,
+		Direction = -rightVector,
 		Range = D.WallBounceRange,
 		FilterList = { char, VFXFolder, NPCFolder, CharactersFolder },
 	})
-	if not hit then
-		bounceDebug("no wall in front", now, camLook, flatVelForDebug(HRP))
-		return
-	end
-	if math.abs(hit.Normal.Y) >= 0.2 then
-		bounceDebug(
-			string.format("hit is not a wall (n.y=%.2f) inst=%s", hit.Normal.Y, hit.Instance and hit.Instance.Name or "?"),
-			now,
-			camLook,
-			flatVelForDebug(HRP)
-		)
+
+	local RightResult = Cast.Ray({
+		Origin = HRP.Position,
+		Direction = rightVector,
+		Range = D.WallBounceRange,
+		FilterList = { char, VFXFolder, NPCFolder, CharactersFolder },
+	})
+
+	-- Check left side first (highest priority)
+	if LeftResult and math.abs(LeftResult.Normal.Y) < 0.2 then
+		normal = LeftResult.Normal.Unit
+		side = -1
+	elseif RightResult and math.abs(RightResult.Normal.Y) < 0.2 then
+		normal = RightResult.Normal.Unit
+		side = 1
+	else
+		bounceDebug("no side wall in front", now, camLook, flatVelForDebug(HRP))
 		return
 	end
 
@@ -1317,21 +1335,18 @@ function Wallrun.Bounce(MovementObj: ClientTypes.MovementObj)
 	end
 
 	bounceCooldown = now
-	local normal = hit.Normal.Unit
+	-- normal and side are already set from the side rays above
 	local upPower = SpeedMods.GetJumpSpeed(char, "WallJumpUp")
 	local forwardPower = SpeedMods.GetJumpSpeed(char, "WallJumpForward")
 	local pushPower = SpeedMods.GetJumpSpeed(char, "WallBouncePush")
 
-	local launch = camLook * forwardPower + normal * pushPower + Vector3.new(0, upPower, 0)
-	HRP.AssemblyLinearVelocity = flatVel + launch
+	local boostFlat = flatVel + normal * pushPower + camLook * forwardPower
+	local launchVect = boostFlat + Vector3.new(0, upPower, 0)
+	HRP.AssemblyLinearVelocity = launchVect
 
 	-- The wallhop anim, on the side the wall is.
 	local CurrentWeapon = char:GetAttribute("CurrentWeapon")
-	local side = 1
-	local camRight = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
-	if camRight.Magnitude > 0.01 and normal:Dot(camRight.Unit) > 0 then
-		side = -1
-	end
+	-- side is already set from the side rays (-1 for left, 1 for right)
 	local R_animJump = GetCachedTrack(MovementObj, hum, CurrentWeapon, "WallhopR")
 	local L_animJump = GetCachedTrack(MovementObj, hum, CurrentWeapon, "WallhopL")
 	if side == 1 then

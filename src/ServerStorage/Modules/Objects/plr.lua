@@ -6,6 +6,9 @@ local PS = game:GetService("PhysicsService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local Workspace = game:GetService("Workspace")
 local SSModules = SS.Modules
+-- Element movesets live in the skill master's Movesets/<Element> tree
+-- (A0 restructure); instance path, so no require-order edge.
+local ElementModules = SSModules.Combat.SkillMasterController.Movesets
 local RSModules = RS.Modules
 
 local DataManger = require(ServerScriptService.Data.Modules.DataManager)
@@ -84,6 +87,7 @@ end
 
 local function SetupStats(plr: PLR)
 	local char = plr.Character
+	local levelBonus = math.floor(plr.Data.Level / 5)
 
 	local function setupSPT()
 		local MaxMana = 0
@@ -93,8 +97,8 @@ local function SetupStats(plr: PLR)
 			local SPT = StatFormulas.GetStat(char, "SPT")
 			local END = StatFormulas.GetStat(char, "END")
 
-			MaxMana = StatFormulas.MaxMana(SPT)
-			MaxMF = StatFormulas.MaxMF(SPT, END)
+			MaxMana = StatFormulas.MaxMana(SPT) + levelBonus * 3
+			MaxMF = StatFormulas.MaxMF(SPT, END) + levelBonus * 3
 
 			char:SetAttribute("MaxMana", MaxMana)
 			char:SetAttribute("Mana", MaxMana)
@@ -139,7 +143,7 @@ local function SetupStats(plr: PLR)
 
 		local function sync()
 			local VIT = StatFormulas.GetStat(char, "VIT")
-			hum.MaxHealth = StatFormulas.MaxHealth(VIT)
+			hum.MaxHealth = StatFormulas.MaxHealth(VIT) + levelBonus * 5
 		end
 		sync()
 		hum.Health = hum.MaxHealth
@@ -165,7 +169,7 @@ local function SetupStats(plr: PLR)
 		local function sync()
 			local END = StatFormulas.GetStat(char, "END")
 
-			MaxStamina = StatFormulas.MaxStamina(END)
+			MaxStamina = StatFormulas.MaxStamina(END) + levelBonus * 3
 
 			char:SetAttribute("MaxStamina", MaxStamina)
 			char:SetAttribute("Stamina", MaxStamina)
@@ -190,6 +194,9 @@ local function SetupStats(plr: PLR)
 		char:SetAttribute(statName, statValue)
 	end
 
+	char:SetAttribute("Level", plr.Data.Level)
+	char:SetAttribute("PveDmgBonus", StatFormulas.PveDmgBonus(plr.Data.Level))
+
 	setupHealth(char)
 	setupSPT()
 	setupStamina()
@@ -197,7 +204,7 @@ end
 
 local function SetupStates(plr: PLR)
 	local char = plr.Character
-	char:SetAttribute("CurrentWeapon", "Bare_Fists") -- I would replace this with the players's weapon in .Data when i add non movesert restricted weapons
+	char:SetAttribute("CurrentWeapon", "Bare_Fists") -- I would replace this with the players's weapon in .Data when i add non moveset restricted weapons The Resonators
 	char:SetAttribute("Element", plr.Element.Name)
 	char:SetAttribute("InCombat", false)
 	char:SetAttribute("MF", 0)
@@ -291,13 +298,12 @@ function plr.new(Player: Player, Slot: string): PLR
 
 	local target = self.Data.Element
 
+	-- A2 plain-module refactor: elements are shared modules now, no .new().
 	if target and target ~= "..." then
-		local ElementModule = require(SSModules.Element[target])
-		self.Element = ElementModule.new()
+		self.Element = require(ElementModules[target])
 	else
-		target = "Time"
-		local ElementModule = require(SSModules.Element[target])
-		self.Element = ElementModule.new()
+		target = "Astral"
+		self.Element = require(ElementModules[target])
 	end
 
 
@@ -334,6 +340,18 @@ function plr.Cleanup(self: PLR)
 		return
 	end
 	self._cleaned = true
+
+	-- Element teardown FIRST, while self.Element and self.Character are both
+	-- still intact. Cleanup is reached from three places -- plr:Destroy (which
+	-- table.clears self afterwards), PlayerInit on every CharacterAdded, and
+	-- ChangeElement's forced respawn -- so this single hook covers leave-game,
+	-- slot-change and element-swap alike, and the _cleaned guard above is what
+	-- guarantees it fires exactly once. Destory itself is idempotent, so a
+	-- caller that already tore the element down (ChangeElement) reaching here
+	-- afterwards is harmless.
+	if self.Element and self.Element.Destory then
+		self.Element:Destory(self.Character)
+	end
 
 	AcessoryManager.CleanupForPlayer(self.Player)
 
@@ -376,6 +394,74 @@ function plr:Destroy()
 	table.freeze(self)
 end
 
+-- Swap this player's element at runtime and persist it, by letting the existing
+-- respawn pipeline do the actual rebuild rather than reconstructing anything
+-- here.
+--
+-- The ordering is load-bearing:
+--   1. Destory the OLD element while its character still exists. Idempotent,
+--      so the Cleanup fired by the respawn below can call it a second time.
+--   2. Write the profile BEFORE respawning. PlayerInit's CharacterAdded handler
+--      runs PLRModule.new, which reads profile.Data[slot].Element to choose the
+--      module -- respawn first and the new character comes back with the OLD
+--      element still equipped.
+--   3. LoadCharacter -> CharacterAdded -> oldPLR:Cleanup (Destory again, plus
+--      accessory/movement/combat/mode teardown, and ModeModule's
+--      CleanupForPlayer disconnects any in-flight transform) -> PLRModule.new
+--      reads the new element -> SetupStates writes the Element attribute and
+--      resets InCombat/MF/Karma/STAT_MULT -> Innate fires.
+--
+-- Returns true once the respawn has been kicked off. It does NOT wait for the
+-- new PLR object: Cleanup clears the old one out of playertoPLR, so after this
+-- returns `self` is a dead handle for Character/Element/MovementObj. Re-fetch
+-- with GetPLRFromPlayer(self.Player) before touching those. (self.Data stays
+-- usable -- it aliases profile.Data[slot], which the new PLR also uses.)
+function plr.ChangeElement(self: PLR, newElementName: string): boolean
+	local char = self.Character
+
+	-- Must be a real, playable element module. _Template is the blank scaffold,
+	-- not content -- equipping it hands the player empty R/Z/X/C/V handlers.
+	local newModule = ElementModules:FindFirstChild(newElementName)
+	if not newModule or not newModule:IsA("ModuleScript") or newElementName == "_Template" then
+		warn(`[PlayerObject]: Cannot change element to unknown "{newElementName}"`)
+		return false
+	end
+
+	-- Read the attribute directly instead of calling CombatTagService.IsInCombat:
+	-- plr is the most-required module in the codebase, and pulling that service
+	-- in here would add a require edge to a module PassiveManger already
+	-- top-level-requires. Same expression that helper evaluates.
+	if char and char:GetAttribute("InCombat") == true then
+		warn(`[PlayerObject]: {self.Player} cannot change element while in combat`)
+		return false
+	end
+
+	if self._cleaned then
+		warn(`[PlayerObject]: {self.Player} cannot change element, their plr object is already cleaned up`)
+		return false
+	end
+
+	-- Already equipped: don't burn a respawn on it.
+	if self.Element and self.Element.Name == newElementName then
+		return true
+	end
+
+	if self.Element and self.Element.Destory then
+		self.Element:Destory(char)
+	end
+
+	-- Persist via DataManager (house rule: modify profile data there only). It
+	-- resolves its slot from the CurrentSlot attribute, while the respawn that
+	-- follows reads profile.Data["SLOT_1"] -- hardcoded in PlayerInit. Both are
+	-- SLOT_1 today; if slots ever become real, that hardcode is the thing to fix
+	-- or this write will land in a slot the respawn never reads.
+	DataManger.ChangeElemment(self.Player, newElementName)
+
+	self.Player:LoadCharacter()
+
+	return true
+end
+
 function plr.GetPLRFromPlayer(Player: Player): PLR?
 	if playertoPLR[Player] then
 		return playertoPLR[Player]
@@ -387,6 +473,37 @@ end
 
 function plr:IncreaseStat(statName: string, amount: number?)
 	self.Data.STAT_POINTS[statName] = self.Data.STAT_POINTS[statName] + (amount or 1)
+end
+
+function plr:LevelUp()
+	self.Data.Level += 1
+	self.Data.SkillPoints += 2
+
+	local char = self.Character
+	if char then
+		char:SetAttribute("Level", self.Data.Level)
+		-- Refresh PvE bonus too: attribute is otherwise spawn-time only and
+		-- would go stale for every level gained mid-session.
+		char:SetAttribute("PveDmgBonus", StatFormulas.PveDmgBonus(self.Data.Level))
+	end
+
+	-- Fire VFX every level -- DISABLED at the Stage 1 ByteNet migration:
+	-- this fired the STRING "LevelUp" as CombatEffects' effect, but
+	-- EmitEffect does effect:Clone() -- it threw client-side on every
+	-- level-up (no LevelUp effect asset exists anywhere in src).
+	-- Net/VFX's CombatEffects.effect is inst-typed, so keeping the call
+	-- as-is would throw SERVER-side at the packet writer instead.
+	-- Re-enable with a real Instance effect:
+	--   VFX.CombatEffects.sendToAll({
+	--       effect = <Instance>,
+	--       cframe = char.HumanoidRootPart.CFrame,
+	--       destroytime = 2,
+	--   })
+	-- local plr = self.Player
+	-- if plr and char and char:FindFirstChild("HumanoidRootPart") then
+	-- 	local VFXEvent = game:GetService("ReplicatedStorage").Events.VFX
+	-- 	VFXEvent:FireClient(plr, "CombatEffects", "LevelUp", char.HumanoidRootPart.CFrame, 2)
+	-- end
 end
 
 function plr:EquipAccessory(accessoryType: string, accessoryItem)

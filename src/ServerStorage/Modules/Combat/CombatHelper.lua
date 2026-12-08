@@ -6,7 +6,6 @@ local SoundService = game:GetService("SoundService")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 
-local Events = RS.Events
 local WeaponEffects = RS.Effects.Weapons
 local WeaponSounds = SoundService.SFX.Weapons
 local SSModules = SS.Modules
@@ -24,8 +23,18 @@ local IntentService = require(SSModules.Combat.IntentService)
 local CooldownManager = require(SSModules.Combat.CooldownManager)
 local Cast = require(RS.Modules.Cast)
 local EffectsModule = require(RS.Modules.Combat.EffectsModule)
+local MovementData = require(RS.Modules.Movement.Data)
+local MovementValidator = require(SSModules.Movement.MovementValidator)
 
-local VFX_Event: RemoteEvent = Events.VFX
+-- Mirrors Keybinds' AirBorneStates: player swings are grounded-only.
+local AIRBORNE_STATES = {
+	[Enum.HumanoidStateType.Jumping] = true,
+	[Enum.HumanoidStateType.Freefall] = true,
+	[Enum.HumanoidStateType.FallingDown] = true,
+}
+
+-- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
+local VFX = require(RS.Modules.Net.VFX)
 
 local Connections = {}
 
@@ -39,6 +48,21 @@ local SwingHitLog = {} -- per-swing dedupe: {[Identifier] = {[Humanoid]=true}} �
 -- cleanupSwing if fresher than the window.
 local SwingQueue = {}
 local SWING_BUFFER_WINDOW = 0.2
+
+-- LANDING-WINDOW BUFFER KILL (2026-11-05): a player who just landed from a
+-- qualifying fall (inside GroundBounceLandingWindow with LastFallSpeed >=
+-- GroundBounceFallThreshold) must not buffer or drain M1s -- the bounce owns
+-- that window, and a queued swing used to refill mid-swing and drain straight
+-- through it. The client already stops sending Swing while airborne; this is
+-- the server-side lock for holds/mashes that arrive once the player is
+-- grounded again. Players only (NPC AI passes npc; never lands bounces).
+local function LandingWindowLocksQueue(plr: Player?): boolean
+	if not plr then
+		return false
+	end
+	local inWindow, fallSpeed = MovementValidator.WasRecentlyLanded(plr)
+	return inWindow and fallSpeed >= MovementData.Data.GroundBounceFallThreshold
+end
 
 function module.Attack(char, npc)
 	if not char or not char:FindFirstChild("Humanoid") then
@@ -55,7 +79,6 @@ function module.Attack(char, npc)
 	end
 
 	local RevengeFlag = char:GetAttribute("CanRevenge")
-	print("SWING")
 
 	if RevengeFlag then
 		print("I crave revenge")
@@ -63,14 +86,55 @@ function module.Attack(char, npc)
 		return
 	end
 
-	if HelpfullModule.CheckForAttributes(char, true, true, true, true, true, true, true, nil, true) then
+	-- NO AIRBORNE M1 (players only -- NPC AI passes npc and is unaffected):
+	-- while airborne a swing must neither execute nor buffer into
+	-- SwingQueue (the refill gate below never runs). An air press feeds only
+	-- the GroundBounce stamp/wind-up in Keybinds; the client stops sending
+	-- Swing while airborne too, so this is the authoritative drop for races
+	-- and stale clients. Grounded = the client's AirBorneStates OR real
+	-- floor contact: FloorMaterial == Air closes the ledge-frame race where
+	-- the humanoid state still reads Landed/Running for a frame after the
+	-- feet leave the ground (2026-11-05).
+	if plr then
+		local humState = hum:GetState()
+		if AIRBORNE_STATES[humState] or hum.FloorMaterial == Enum.Material.Air then
+			if MovementData.Data.GroundBounceDebug then
+				local why = AIRBORNE_STATES[humState] and humState.Name or "no floor"
+				warn(string.format(
+					"[GroundBounce] server dropped airborne swing for %s (%s)",
+					plr.Name,
+					why
+				))
+			end
+			return
+		end
+	end
+
+	if HelpfullModule.CheckForAttributes(char, true, true, true, true, true, true, true, nil, true, true) then
 		-- M1 buffer: busy-refusals (mid-swing) queue one swing for the drain
 		-- in cleanupSwing. Hard states (stun/ragdoll/death) drop — no
 		-- buffering through punish. Feints keep the queue (cancel pressure).
 		local busy = char:GetAttribute("Attacking") == true or char:GetAttribute("Swing") == true
 		local out = char:GetAttribute("Stunned") == true or char:GetAttribute("IsRagdoll") == true
-		if busy and not out and hum.Health > 0 and Identifier then
-			SwingQueue[Identifier] = tick()
+		-- GROUND BOUNCE OWNS THE RIG: the bounce cleared this queue on start
+		-- (MovementServer branch); a resend landing mid-bounce would refill it
+		-- and drain a swing straight through the bounce. Drop, don't queue.
+		-- The landing-window lock covers the gap BEFORE GroundBouncing is
+		-- set: a mashing press on the landing frame of a qualifying fall
+		-- queued here and drained through the window (2026-11-05).
+		local bouncing = char:GetAttribute("GroundBouncing") == true
+		local landingLock = LandingWindowLocksQueue(plr)
+		if busy and not out and not bouncing and hum.Health > 0 and Identifier then
+			if landingLock then
+				if MovementData.Data.GroundBounceDebug then
+					warn(string.format(
+						"[GroundBounce] buffer refused during landing window for %s",
+						plr.Name
+					))
+				end
+			else
+				SwingQueue[Identifier] = tick()
+			end
 		end
 		return
 	end
@@ -192,7 +256,6 @@ function module.Attack(char, npc)
 	-- Capture connections in locals so each handler always disconnects itself,
 	-- not whatever the shared table holds at the time of firing (stale closure fix)
 	local hitStartConn, hitEndConn, windupConn
-	print("OOO")
 
 	local function cleanupSwing()
 		if hitStartConn then
@@ -230,8 +293,22 @@ function module.Attack(char, npc)
 		-- broke/stunned/dead fighters fail here without requeueing.
 		local stamp = SwingQueue[Identifier]
 		SwingQueue[Identifier] = nil
-		if stamp and tick() - stamp < SWING_BUFFER_WINDOW and char.Parent and hum.Health > 0 then
-			module.Attack(char, npc)
+		-- GroundBounce invariant: a bounce owns the rig for its Duration --
+		-- never drain a queued swing into one (drop the slot, don't requeue).
+		-- Landing-window lock: same rule as the refill gate -- a qualifying
+		-- landing owns the window even before GroundBouncing is set.
+		if stamp and tick() - stamp < SWING_BUFFER_WINDOW and char.Parent and hum.Health > 0
+			and char:GetAttribute("GroundBouncing") ~= true then
+			if LandingWindowLocksQueue(plr) then
+				if MovementData.Data.GroundBounceDebug then
+					warn(string.format(
+						"[GroundBounce] queued swing dropped: landing window (%s)",
+						plr.Name
+					))
+				end
+			else
+				module.Attack(char, npc)
+			end
 		end
 	end
 
@@ -277,7 +354,7 @@ function module.Attack(char, npc)
 			local Result = HitServiceModule.Normal_Hitbox(char, currentWeapon, humanoid, npc, hit, HitAnim)
 			print(Result)
 		end)
-		VFX_Event:FireAllClients("SwingEffect", SwingEffect, char)
+		VFX.SwingEffect.sendToAll({ effect = SwingEffect, char = char })
 
 		hitStartConn:Disconnect()
 		hitStartConn = nil
@@ -289,7 +366,7 @@ function module.Attack(char, npc)
 		if not weaponTarget or weaponTarget == "" or weaponTarget == "Windup" then
 			weaponTarget = currentWeapon
 		end
-		VFX_Event:FireAllClients("Windup", char, weaponTarget)
+		VFX.Windup.sendToAll({ char = char, weaponTarget = weaponTarget })
 	end)
 
 	hitEndConn = playSwingAnimation:GetMarkerReachedSignal("HitEnd"):Connect(function()
@@ -304,7 +381,7 @@ function module.Attack(char, npc)
 		char:SetAttribute("Swing", false)
 
 		if char:GetAttribute("Combo") == MaxCombo then
-			task.wait((swingReset / attackSpeed) + 0.7)
+			task.wait((swingReset / attackSpeed) + (attackSpeed ^ 0.5))
 		else
 			task.wait(swingReset / attackSpeed)
 		end
@@ -327,14 +404,11 @@ function module.Attack(char, npc)
 		cleanupSwing()
 	end)
 
-	if attackSpeed ~= 1 then
-		playSwingAnimation:AdjustSpeed(attackSpeed)
-	end
 	playSwingAnimation:Play(swingFade)
 	SoundsModule.PlaySound(WeaponSounds[currentWeapon].Combat.Swing, torso)
 
 	if plr then
-		VFX_Event:FireClient(plr, "CustomShake", 1, 2, 0, 0.7)
+		VFX.CustomShake.sendTo({ magnitude = 1, roughness = 2, fadeIn = 0, fadeOut = 0.7 }, plr)
 	end
 end
 
@@ -392,8 +466,8 @@ function module.CancelAttack(char, npc)
 	HelpfullModule.RemoveGlobalMult(char, "swing")
 	HelpfullModule.ResetMobility(char)
 	HelpfullModule.RefundStamina(char, "Swing")
-	VFX_Event:FireAllClients("DestroyVFX", char, SwingEffect)
-	VFX_Event:FireAllClients("Highlight", char, 0.15, Color3.fromRGB(167, 166, 166), Color3.fromRGB(167, 166, 166))
+	VFX.DestroyVFX.sendToAll({ char = char, effect = SwingEffect })
+	VFX.Highlight.sendToAll({ char = char, duration = 0.15, fill = Color3.fromRGB(167, 166, 166), outline = Color3.fromRGB(167, 166, 166) })
 	IntentService.SetIntent(char, npc, "Feint")
 
 	task.delay(0.35, function()
@@ -457,7 +531,7 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 	local RevengeAnim = hum.Animator:LoadAnimation(WeaponsAnimations[currentWeapon].Combat.RevengeCounter)
 	RevengeAnim:Play()
 
-	VFX_Event:FireAllClients("HyprIndicator", char, HRP.CFrame)
+	VFX.HyprIndicator.sendToAll({ char = char, cframe = HRP.CFrame })
 
 	local REVENGE_CLOSE_DIST = 3.5
 
@@ -728,7 +802,7 @@ function module.Blink(char, npc, target)
 end
 
 function module.UpperCut(char, npc)
-	if HelpfullModule.CheckForAttributes(char, true, true, true, true, true, true, true, nil, true) then
+	if HelpfullModule.CheckForAttributes(char, true, true, true, true, true, true, true, nil, true, true) then
 		return
 	end
 
