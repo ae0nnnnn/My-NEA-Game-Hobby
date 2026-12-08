@@ -9,7 +9,7 @@ Use `make_decision(state, questions)` when a task reduces to a fast classificati
 
 ### Prerequisites
 
-- `decision.enabled` must be `true` in `opencode-rag.json` (off by default).
+- `decision.enabled` must be `true` in `.opencode/opencode-rag.json` (off by default).
 - Requires Ollama >= 0.35 with a pulled tev1 model (`ollama pull tev1` or `ollama pull tev1:0.8b`).
 - Keep `state` short — the effective context is ~2k tokens. Pass the relevant excerpt, not a whole file.
 

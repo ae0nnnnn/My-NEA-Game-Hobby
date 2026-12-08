@@ -1,0 +1,240 @@
+{
+  "main": {
+    "id": "6f0bc70c5ecd69eb",
+    "type": "split",
+    "children": [
+      {
+        "id": "bf96386550fdd69d",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "66aed59498c016e3",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "codebase/src/ReplicatedStorage/Modules/Net/VFX.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "VFX"
+            }
+          },
+          {
+            "id": "86144355f46d7840",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "codebase/src/ServerStorage/Modules/Combat/CombatHelper.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "CombatHelper"
+            }
+          }
+        ],
+        "currentTab": 1
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "35ee9f9f3f077405",
+    "type": "split",
+    "children": [
+      {
+        "id": "d852431c2ab432e0",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "e6ca923cdfbd731c",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "effaf7345c044d42",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "74227cda2a0f460f",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "7b98ad03ddbec002",
+    "type": "split",
+    "children": [
+      {
+        "id": "77bde9edc97e7119",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "00b94b73a68d9e57",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "98281b6e86109b92",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "e431a4ef7157b5f9",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "d1adcff3d0a0583d",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "c704c3093170d86d",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "codebase/src/ServerStorage/Modules/Combat/CombatHelper.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          }
+        ],
+        "currentTab": 4
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "86144355f46d7840",
+  "lastOpenFiles": [
+    "codebase/src/ReplicatedStorage/Modules/Net/VFX.md",
+    "codebase/src/ReplicatedStorage/Modules/CameraShaker.md",
+    "codebase/src/ReplicatedStorage/Modules/InventoryUI.md",
+    "codebase/src/ReplicatedStorage/Modules/Skills/Movesets/Astral.md",
+    "codebase/src/ReplicatedStorage/Modules/Skills/Movesets",
+    "codebase/src/ServerStorage/Modules/AI/StateMachine.md",
+    "codebase/src/ServerStorage/Modules/AI/ThreatTable.md",
+    "codebase/src/ServerStorage/Modules/AI",
+    "codebase/src/ServerStorage/Modules/ServerTypes.md",
+    "codebase/src/ReplicatedStorage/Modules/ClientTypes.md",
+    "codebase/src/ServerStorage/Modules/Combat/PassiveManger.md",
+    "codebase/src/ServerStorage/Modules/Combat/CombatTagService.md",
+    "codebase/src/ReplicatedStorage/Modules/Movement/Ultils/Flow.md",
+    "codebase/src/ReplicatedStorage/Modules/Movement/Objects/Movement.md",
+    "codebase/src/ReplicatedStorage/Modules/Movement/Objects/Movement/init.md",
+    "codebase/src/ServerStorage/Modules/Other/StunHandlerV2.md",
+    "codebase/src/ServerStorage/Modules/Other/Helpful.md",
+    "codebase/src/ServerStorage/Modules/BlockModule.md",
+    "concepts/code-abbreviations-module-headers.md",
+    "codebase/src/ServerStorage/Modules/Dictionaries/SkillInfo.md",
+    "codebase/src/ServerStorage/Modules/Dictionaries",
+    "codebase/src/ReplicatedStorage/Modules/Other/StatFormulas.md",
+    "codebase/src/ReplicatedStorage/Modules/Other",
+    "codebase/src/ServerStorage/Modules/Parrying.md",
+    "log.md",
+    "codebase/src/ReplicatedStorage/Modules/Skills/_TemplateClient.md",
+    "codebase/src/ReplicatedStorage/Modules/Skills",
+    "codebase/src/ReplicatedStorage/Modules/Movement/Objects/Movement",
+    "codebase/src/ReplicatedStorage/Modules/Movement/Objects",
+    "concepts/ap-frames-multihit-parrying.md",
+    "codebase/src/ReplicatedStorage/Modules/Movement/Data.md",
+    "codebase/src/ReplicatedStorage/Modules/ClientHelpfull.md",
+    "concepts/astral-ghost-overlay.md"
+  ]
+}

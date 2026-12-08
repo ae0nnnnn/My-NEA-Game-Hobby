@@ -67,4 +67,4 @@ This workspace has OpenCodeRAG indexed for semantic code and image search. Use t
 - `find_usages` is essential before refactoring — it shows every reference
 - Pass `systemPrompt` to `describe_image` when you need specific details (e.g. `"focus on the chart's axes and values"`)
 - If no results appear, the workspace may not be indexed yet — run `opencode-rag index`
-- Image descriptions are generated at index time using the configured vision provider; ensure `imageDescription` is configured in `opencode-rag.json` if your project includes images
+- Image descriptions are generated at index time using the configured vision provider; ensure `imageDescription` is configured in `.opencode/opencode-rag.json` (its provider/model options live in the global config) if your project includes images
