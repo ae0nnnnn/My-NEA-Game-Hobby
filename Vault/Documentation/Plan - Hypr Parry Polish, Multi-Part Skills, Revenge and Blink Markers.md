@@ -1,12 +1,12 @@
 # Hypr Parry Polish + Multi-Part Skills + Revenge/Blink Markers — Plan Log
 
 Date: 2026-10-12
-Updated: 2026-10-13 (per-part telegraph, hitstop, VFX additions; intent + spelling locked; prereqs added)
-Status: planned, build order: prereqs first (client skill mirrors + Collapse Slash), then Phase 1, then Phase 2 (open: Light Hypr numbers, Blink teleport timing)
+Updated: 2026-10-25 (line numbers refreshed; RevengeCounter stubbed on WeaponObj; CollapseSlash asset req confirmed)
+Status: planned, build order: prereqs first (client skill mirrors + Collapse Slash), then Phase 1, then Phase 2 (open: Light Hypr numbers, Blink teleport timing; RevengeCounter migration deferred until base works)
 Source: `src/ServerStorage/Modules/BlockModule.lua` comments (`HyprParrying`), Revenge/Blink polish pass
 
 ## Goal
-Resolve the three Hypr comments in `BlockModule.lua:170-172` (Heavy-only, no `HyprInterrupt`, no multi-part), then retrofit Revenge and Blink onto the standard `Windup` (indicator) / `HitStart` (cast) / `HitEnd` (terminate) marker contract that swings already use in `CombatHelper.lua:194-280`.
+Resolve the three Hypr comments in `BlockModule.lua:170-172` (Heavy-only, no `HyprInterrupt`, no multi-part), then retrofit Revenge and Blink onto the standard `Windup` (indicator) / `HitStart` (cast) / `HitEnd` (terminate) marker contract that swings already use in `CombatHelper.lua:212-452`.
 
 ## Locked decisions
 - `Type` (`Light`/`Heavy`) in `SkillInfo` is the Light/Heavy Hypr switch. No new top-level switch.
@@ -23,7 +23,7 @@ Resolve the three Hypr comments in `BlockModule.lua:170-172` (Heavy-only, no `Hy
 ## Prereqs (locked 2026-10-13, build FIRST)
 
 ### P0 — Client skill module collection (mirror of server)
-Today server owns per-skill logic in `SkillMasterController/{WPN,DEX,STR,AGL,SPT}/<Skill>.lua` (`start`/`stop`, cf. `WPN/SlashStorm.lua:121-238`), but the client has no per-skill home — everything funnels into the monolith `RS.Modules.Combat.EffectsModule.lua`. That does not scale once every skill needs per-part windup/fire/end VFX.
+Today server owns per-skill logic in `SkillMasterController/{WPN,DEX,STR,AGL,SPT}/<Skill>.lua` (`start`/`stop`, cf. `WPN/SlashStorm.lua:148-267`), but the client has no per-skill home — everything funnels into the monolith `RS.Modules.Combat.EffectsModule.lua`. That does not scale once every skill needs per-part windup/fire/end VFX.
 - New mirror tree: `RS.Modules.Combat.Skills/<STAT>/<Skill>Client.lua` (locked: mirror server layout, not a flat folder). Each client module exposes `Windup(char, part)` / `Fire(char, part, hitInfo)` / `End(char, part)`.
 - Dispatch: server fires the existing `VFX` remote with `(skillName, phase, part)`; a small client dispatcher requires `Skills/<STAT>/<Skill>Client` and calls the phase. Missing client module falls back to today's generic path so SlashStorm keeps working on day one.
 - `EffectsModule` role change (user's words: it becomes "the Helpful.lua of VFX"): keeps its current public API, but all new work goes into shared primitives that every skill client module composes — emitter-at-point, `GlassPulse` distortion ball (see VFX section), `HyprIndicator` spawn/kill with shortened lifetime, tween + `Debris` cleanup helpers. Rule going forward: no raw `TweenService`/`Debris` in skill files; skills call primitives.
@@ -49,10 +49,11 @@ A new DEX hotbar skill that exercises every locked convention end-to-end before 
 5. Per-part hitstop (locked 2026-10-13): the hardcoded `FreezeAnims(hum, 0.2)` + `task.wait(0.2)` (`BlockModule.lua:228` / `:241`) is tuned for a single Heavy full-stop and would turn a 3-parter into a slideshow. Each `MultiPartTable[N]` carries its own `Hitstop` (Light parts `0.08–0.12`, final Heavy keeps `0.2`). Fallback chain: part value → skill-level `Hitstop` → `0.2` default so existing single-part skills don't change. Defender side scales too: the one-frame `Defenderhitstop` track plus the two cam-shake punches are timed around 0.2/0.45/0.6 — short parts get minimal stop + maybe only shake punch 1, final Heavy keeps full 0.2 + both punches so the sequence still ends with a bang.
 
 ## Phase 2 — Revenge/Blink marker retrofit
-- Reference implementation: `CombatHelper.lua:194-280` (`Windup` -> client VFX, `HitStart` -> Muchacho create/start, `HitEnd` -> stop + end swing, `Connections` cleanup, StatesViewer stamps).
-- Revenge (`CombatHelper.lua:351-503`): move `HyprIndicator` (`CombatHelper.lua:400`, currently immediate) to `Windup`; move hitbox create (`createRevengeHitboxAtMarker`) from legacy `CastHitBox` (`CombatHelper.lua:495`) to `HitStart`; stop hitbox on `HitEnd` instead of fixed 0.35s delay (`CombatHelper.lua:471`). Keep `CastHitBox` + 0.12s + `Stopped` fallbacks until anims re-exported.
-- Blink (`CombatHelper.lua:558-602`): no markers today — instant CFrame snap + instant hitbox + 0.5s fixed stop (`CombatHelper.lua:594` TODO). Add `Windup` (indicator TBD — reuse `HyprIndicator` or dedicated Blink telegraph?), `HitStart` (cast), `HitEnd` (terminate). Decide whether the teleport snap stays immediate or moves to `Windup`/`HitStart`.
-- `HitService.Revenge_Hitbox` / `Blink_Hitbox` (`HitService.lua:220-318`) unchanged except they become reachable during `HitStart`->`HitEnd` windows, so all three defenses (Parry/AP/Hypr) apply via existing `CheckForStatus`.
+- Reference implementation: `CombatHelper.lua:212-452` (`Windup` -> client VFX, `HitStart` -> Muchacho create/start, `HitEnd` -> stop + end swing, `Connections` cleanup, StatesViewer stamps).
+- Revenge (`CombatHelper.lua:488-715`): move `HyprIndicator` (currently immediate) to `Windup`; move hitbox create from legacy `CastHitBox` to `HitStart`; stop hitbox on `HitEnd` instead of fixed 0.35s delay. Keep `CastHitBox` + 0.12s + `Stopped` fallbacks until anims re-exported.
+- **RevengeCounter migration to WeaponObj — STUBBED (2026-10-25):** Keep `CombatHelper.RevengeCounter(char, npc)` as the working implementation for now. Add `RevengeCounter: (self: Resonator, char: Model, target: Model) -> ()` to `ServerTypes.ResonatorMethods` as a type stub only (no impl on weapon base classes yet). Actual migration happens AFTER the base RevengeCounter works with the new marker system — deferred so we don't break the marker retrofit while moving code.
+- Blink (`CombatHelper.lua:716-806`): no markers today — instant CFrame snap + instant hitbox + 0.5s fixed stop. Add `Windup` (indicator TBD — reuse `HyprIndicator` or dedicated Blink telegraph?), `HitStart` (cast), `HitEnd` (terminate). Decide whether the teleport snap stays immediate or moves to `Windup`/`HitStart`.
+- `HitService.Revenge_Hitbox` (`HitService.lua:236`) / `Blink_Hitbox` (`HitService.lua:304`) unchanged except they become reachable during `HitStart`->`HitEnd` windows, so all three defenses (Parry/AP/Hypr) apply via existing `CheckForStatus`.
 
 ## SkillInfo schema (proposed)
 ```lua
@@ -78,8 +79,9 @@ SkillName = {
 - Missing `HitEnd_N` = hitbox leak; missing `HitStart_N` = part silently does nothing. Same rule as swings.
 
 ## Anim spec for authoring
+- **CollapseSlash (BLOCKED on asset req):** single 3-slash clip with markers `Windup_0`/`HitStart_0`/`HitEnd_0`, `Windup_1`/`HitStart_1`/`HitEnd_1`, `Windup_2`/`HitStart_2`/`HitEnd_2`. Sequential, non-overlapping windows; part 2's window sized for its Heavy punish read. **User must author this anim before P1 can start.**
 - Revenge: add `Windup` (indicator timing), rename/duplicate `CastHitBox` to `HitStart`, add `HitEnd` (~0.35s after `HitStart` to match current fixed window until tuned).
-- Blink: add all three (`Windup`, `HitStart`, `HitEnd`, ~0.5s `HitStart`->`HitEnd` to match current fixed window until tuned). `Windup` param = weapon name (swing convention, `CombatHelper.lua:244-249`).
+- Blink: add all three (`Windup`, `HitStart`, `HitEnd`, ~0.5s `HitStart`->`HitEnd` to match current fixed window until tuned). `Windup` param = weapon name (swing convention, `CombatHelper.lua:365-369`).
 - Multi-part skills: `Windup_N`/`HitStart_N`/`HitEnd_N` per part, sequential, non-overlapping. Last part's window sized for its Heavy punish read.
 
 ## VFX additions (locked 2026-10-13)

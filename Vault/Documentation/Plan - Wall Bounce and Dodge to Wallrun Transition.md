@@ -31,6 +31,20 @@ New knobs in `Data.lua`: `WallBounceRange` (5.5), `WallBounceCooldown` (0.3),
 - should a held space keep bouncing off the *same* wall every 0.3 s, or fire once per approach?
 - should it cost stamina, like the double jump?
 
+### 4. NPC feints
+
+`npc:Attack()` now sometimes starts a swing and cuts it — a bait without
+committing to the attack. `FEINT_CHANCE = 0.25`, `FEINT_COOLDOWN = 4`,
+`FEINT_CUT = 0.18`. The cut lands before the swing's HitEnd marker, so the
+Feint flags stay clear and the player's M1 buffer survives it.
+
+**Correction to the earlier framing:** a feint cuts the swing **and** clears the
+buffered M1 — the queued attack must not fire after the feint, because that
+defeats the point of feinting. The queue is a second input (a click that
+landed mid-swing), and the feint is a cancel, so the queue dies with the
+cancelled swing. The "feints keep the queue (cancel pressure)" comment in
+`CombatHelper.lua` was wrong and has been corrected.
+
 ### 3. Held space means bounce, not attach
 
 The first playtest showed that holding space still started a **wallrun**: the

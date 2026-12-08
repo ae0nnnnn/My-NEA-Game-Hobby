@@ -1,7 +1,7 @@
 # Plan — Flow API cleanup and the momentum rework
 
 Date: 2026-10-19
-Status: planned, first piece landed (`GetFlowSpeeds`)
+Status: wired 2026-10-26 — all four steps in code (playtest pending; see "Landed")
 Source docs: Vault/Documentation/Plan - DMC Style Meter, Speed Rebalance and Stamina Economy.md
 
 ## The verdict: nothing needs deleting
@@ -12,8 +12,8 @@ A read-only audit (Luna) found seven flow APIs with zero callers:
 |---|---|---|
 | `OnLanding` | stores the landing velocity into `flow.StoredVelocity` (scaled by `LandingMomentumRetention`), temporarily boosts `flow.CurrentSpeed`, and restores the sprint after `LandingGracePeriod` | **ground bounces, edge springs, vaults, slide-dash chaining** |
 | `ApplyStoredMomentum` | applies `flow.StoredVelocity` to the character (additive or absolute) | **slide-dash chaining, grapples, vaults** |
-| `GetFlowBonus` | getter for the chain bonus | **swings** (and any action that snapshots the flow) |
-| `ResetChain` | resets `ChainCount` / `FlowBonus` | the chain expiry for **combo mechanics** |
+| `GetFlowBonus` | getter for the chain bonus | **swings** — wired server-side via `Helpful.GetCharFlowBonus` (players: client-synced store; NPCs: their server Flow). This client getter keeps zero callers until a client combo consumer exists |
+| `ResetChain` | resets `ChainCount` **only** — `FlowBonus` is deliberately never snapped (FlowBonusDecay glides it home; a hard snap drops earned speed in one frame) | chain expiry, wired in the heartbeat; a future combo wipe can zero `flow.FlowBonus` itself |
 | `SetTargetSpeed` | sets `flow.TargetSpeed` | the structural fix (below) |
 | `SetLocked` | sets `flow.IsTransitioning` | the structural fix (below) |
 | `ClearIntent` | clears the sprint intent | the sprint-cancel path |
@@ -60,6 +60,49 @@ the flow's momentum ramp and `FlowBonus` never reach them:
 ## Planned mechanics this serves
 
 Done: momentum, classic wall run, wall run change-over, standard sprint, boosted
-sprint, double jump (nearly), dodge cancelling, dives.
-Outstanding: slide-dash chaining, swings, vaults, edge springs, wall bounces,
-ground bounces, grapples.
+sprint, double jump (nearly), dodge cancelling, dives, **wall bounces** (built and
+chain-wired via `OnMechanicJump` — this row was stale), **landing momentum**
+(`OnLanding` live), **flow-scaled wallrun / dodge / dive**, **swing chain bonus**.
+Outstanding: slide-dash chaining, vaults, edge springs, ground bounces, grapples —
+all of them read `ApplyStoredMomentum`, whose writers (`StoreVelocity` + `OnLanding`)
+are live and waiting.
+
+## Landed 2026-10-26 — all four steps wired
+
+**Step 2 (structural).** `OnWallRunStart` feeds the run's entry speed through
+`SetTargetSpeed` and pins `BaseSpeed`/`CurrentSpeed` to it. `OnWallRunEnd` and
+`OnSlideEnd` hand the target back state-aware (EX/sprint/walk getter;
+`CurrentSpeed` is left to the grounded lerp, never snapped). `OnCrouchStart`
+uses the AGL-scaled `CrouchSpeed` getter instead of the raw knob. The
+heartbeat's mobility flip re-derive is guarded out during a wallrun — the run's
+target IS its entry speed, a flip must not stomp it with a walk getter. The
+wallrun loop scales its base by the flow's live speed:
+`runSpeed = liveSpeed * (runSpeed / entrySpeed)` — composes with corner carry,
+the wrap's `speedOverride` and `hugVelocity`, and reduces byte-for-byte to the
+old speed at zero bonus/momentum/global. Dodge and Dive read `GetFlowSpeeds`
+(clamped) for `speedFactor` at entry instead of raw `CurrentSpeed`; Dive's
+ceiling now comes from `Dodge.MAX_SPEED_FACTOR` (the hardcoded 1.6 twin is
+gone).
+
+**Step 3 (landing pipeline).** `OnLanding` is called from Animate's `Landed`
+handler — after the dive teardown, so a dive's killed velocity is what the flow
+stores (storing the pre-zero fall would arm a railgun for any future
+`ApplyStoredMomentum` consumer). The sprint-restore callback mirrors Wallrun's.
+`ApplyStoredMomentum` stays consumer-pending: every writer is live, the readers
+are the outstanding mechanics above.
+
+**Step 4 (chain/intent).** `ClearIntent` lives in
+`Sprinting.ForceStopAllSprinting` — every deliberate stop (W-release via
+`NormalToggle`, server `StopSprint`, EX-reject, NPC brain) kills the 0.35s
+restore intent, so an action ending inside that window can no longer
+ghost-sprint. Chain expiry runs in the heartbeat: `ChainExpiry = 1.5` (the same
+window `OnMechanicJump` increments against) calls `ResetChain`, which now
+zeroes only `ChainCount`. Swings snapshot the chain bonus at windup:
+`attackSpeed *= HelpfullModule.GetCharFlowBonus(char)` in CombatHelper —
+players read the client-synced `FlowUpdate` store, NPCs their server Flow.
+
+**Playtest-sensitive (watch these):** swing speed scales up to ×1.3 while
+chained; dodge/dive/wallrun speed now scales with momentum fill (standing dodge
+with a full pool ≈1.43× at base AGL, capped 1.6); fast landings boost
+`CurrentSpeed` up to 1.5×base with a sprint restore 0.2s later. Zero-bonus,
+empty-pool values are numerically unchanged from the old reads.
