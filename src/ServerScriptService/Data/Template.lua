@@ -1,3 +1,5 @@
+--// Commnets here are all needed by me leave them alone
+
 local ItemDataTemplate = {
 	["Name"] = "", --> the actual name of the item
 	["UID"] = "", -->  UILD for when inventory manager creates a new item
@@ -85,8 +87,6 @@ local Template = {
 		Character_Name = "...",
 		Character_LastName = "...",
 		Sub_Race = "Arch-Draculain",
-		-- Anomaly status is layered onto the base race; RaceInfo resolves the
-		-- AnomalyData overlay by base race when this is true.
 		IsAnomaly = false,
 		Flaw = "...",
 		Appearance = {

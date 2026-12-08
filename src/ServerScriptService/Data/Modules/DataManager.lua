@@ -1,8 +1,19 @@
 local HS= game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
+local ServerStorage = game:GetService("ServerStorage")
 local Data = require(ReplicatedStorage.Modules.Movement.Data)
 local Template = require(ServerScriptService.Data.Template)
+local StatFormulas = require(ReplicatedStorage.Modules.Other.StatFormulas)
+
+-- Lazy to break DataManager <-> plr require cycle (plr top-level requires DataManager)
+local _PLRModule: any = nil
+local function PLRModule()
+    if _PLRModule == nil then
+        _PLRModule = require(ServerStorage.Modules.Objects.plr)
+    end
+    return _PLRModule
+end
 
 
 local DataManager = {}
@@ -93,9 +104,27 @@ end
 function DataManager.AddExperience(plr,amount)
     local profile = DataManager.Profiles[plr]
     if profile then
-        local char = plr.Character
-        local currentSlot = char:GetAttribute("CurrentSlot")
-        profile.Data[currentSlot].Experience = profile.Data[currentSlot].Experience + amount
+        profile.Data.GeneralExp = profile.Data.GeneralExp + amount
+
+        -- Auto-level: EXP just entered the system, check if thresholds are met
+        local PLR = PLRModule().GetPLRFromPlayer(plr)
+        if PLR then
+            while PLR.Data.GeneralExp >= StatFormulas.RequiredLevelUpExp(PLR.Data.Level) do
+                local total = 0
+                for _, v in pairs(PLR.Data.STAT_POINTS) do
+                    total += v
+                end
+                local avg = total / 7
+                local powerLevel = StatFormulas.GetPowerLevelTier(PLR.Data.Level)
+
+                if not StatFormulas.CanLevelUp(PLR.Data.Level, avg, total, powerLevel) then
+                    break
+                end
+
+                PLR.Data.GeneralExp -= StatFormulas.RequiredLevelUpExp(PLR.Data.Level)
+                PLR:LevelUp()
+            end
+        end
     end
 end
 
