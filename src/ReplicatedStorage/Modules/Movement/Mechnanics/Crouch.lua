@@ -31,8 +31,8 @@ local Config = {
 	MaxCamDist = 10,
 	DustEnabled = true,
 	DynamicDustColor = true,
-	DustSpawnRate = 0.15,
-	MaxFreefallTime = 0.35
+	DustSpawnRate = 0.25,
+	MaxFreefallTime = 0.35,
 }
 
 local function SpawnDust(HRP: BasePart, hitInstance: BasePart?, name: string, emitCount: number)
@@ -82,24 +82,6 @@ local function StopChecker(MovementObj: ClientTypes.MovementObj)
 	return stop
 end
 
-local function RunChecker(MovementObj: ClientTypes.MovementObj)
-	local flag = false
-	local Variant = nil
-	if MovementObj.IsActing.IsEXSprinting then
-		flag = true
-		Variant = "EX"
-		return flag, Variant
-	end
-
-	if MovementObj.IsActing.IsSprinting then
-		flag = true
-		Variant = "Normal"
-		return flag, Variant
-	end
-
-	return flag, Variant
-end
-
 local function HeadChecker(char)
 	local head = char:FindFirstChild("Head")
 	if not head then
@@ -116,7 +98,9 @@ local function HeadChecker(char)
 end
 
 function CrouchModule.StartCrouch(MovementObj: ClientTypes.MovementObj, momentumRetain: number?)
-	pcall(function() MovementObj:CancelConflictingActions("CrouchStart") end)
+	pcall(function()
+		MovementObj:CancelConflictingActions("CrouchStart")
+	end)
 	if StopChecker(MovementObj) then
 		return
 	end
@@ -255,7 +239,9 @@ end
 local SlideDebounce = {}
 
 function CrouchModule.StartSlide(MovementObj: ClientTypes.MovementObj)
-	pcall(function() MovementObj:CancelConflictingActions("SlideStart") end)
+	pcall(function()
+		MovementObj:CancelConflictingActions("SlideStart")
+	end)
 	if MovementObj.States.ISSliding then
 		MovementObj.InfoTable.Slide.Stop()
 		return
@@ -269,7 +255,7 @@ function CrouchModule.StartSlide(MovementObj: ClientTypes.MovementObj)
 
 	local char = MovementObj.char
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	local HRP = char:FindFirstChild("HumanoidRootPart")
+	local HRP = char:FindFirstChild("HumanoidRootPart") :: BasePart
 	if not hum or not HRP then
 		return
 	end
@@ -283,13 +269,21 @@ function CrouchModule.StartSlide(MovementObj: ClientTypes.MovementObj)
 
 	local stored = FlowManager.GetStoredVelocity(MovementObj)
 	if stored.Magnitude < 1 then
-		stored = Vector3.new(HRP.CFrame.LookVector.X, 0, HRP.CFrame.LookVector.Z).Unit * (MovementData.Data.SprintSpeed or 20)
+		stored = Vector3.new(HRP.CFrame.LookVector.X, 0, HRP.CFrame.LookVector.Z).Unit
+			* (MovementData.Data.SprintSpeed or 20)
 	end
 
 	local bv = Instance.new("BodyVelocity")
 	bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
 	bv.Velocity = stored
 	bv.Parent = HRP
+
+	local bgyro = Instance.new("BodyGyro")
+	bgyro.D = 800
+	bgyro.MaxTorque = Vector3.new(1000000, 1000000, 1000000)
+	bgyro.P = 25000
+	bgyro.Parent = HRP
+	bgyro.CFrame = HRP.CFrame
 
 	local SlideAnim = nil
 	local CurrentWeapon = char:GetAttribute("CurrentWeapon")
@@ -301,6 +295,7 @@ function CrouchModule.StartSlide(MovementObj: ClientTypes.MovementObj)
 
 	local conn = nil
 	local dustTimer = 0
+	local debugTimer = 0
 	MovementObj.InfoTable.Slide.Stop = function()
 		if not MovementObj.States.ISSliding then
 			return
@@ -309,6 +304,9 @@ function CrouchModule.StartSlide(MovementObj: ClientTypes.MovementObj)
 		if conn then
 			conn:Disconnect()
 			conn = nil
+		end
+		if bgyro and bgyro.Parent then
+			bgyro:Destroy()
 		end
 		if bv and bv.Parent then
 			bv:Destroy()
@@ -325,58 +323,111 @@ function CrouchModule.StartSlide(MovementObj: ClientTypes.MovementObj)
 		end)
 	end
 
+	
+	local initFlat = Vector3.new(stored.X, 0, stored.Z)
+	local slideDir = initFlat.Magnitude > 0.001
+		and initFlat.Unit
+		or Vector3.new(HRP.CFrame.LookVector.X, 0, HRP.CFrame.LookVector.Z).Unit
+	local slideSpeed = stored.Magnitude
+	local debugTimer = 0
+
 	conn = RunService.Heartbeat:Connect(function(dt)
 		if not MovementObj.States.ISSliding or not bv.Parent then
 			return
 		end
 
-		local flat = Vector3.new(bv.Velocity.X, 0, bv.Velocity.Z)
-		local slideDir = flat.Unit
-		if slideDir.Magnitude < 0.001 then
-			slideDir = Vector3.new(HRP.CFrame.LookVector.X, 0, HRP.CFrame.LookVector.Z).Unit
-		end
-
 		local hit = Cast.Ray({
-			Origin = HRP.Position + Vector3.new(0, 1, 0),
-			Direction = Vector3.new(0, -1, 0),
-			Range = 3.5,
+			Origin = HRP.Position,
+			Direction = Vector3.new(0, -4.5, 0),
 			FilterList = { char, VFXFolder, NPCFolder, CharactersFolder },
 		})
-		local groundNormal = hit and hit.Normal or Vector3.new(0, 1, 0)
-		local slope = groundNormal:Dot(slideDir)
+
+		local alongSlope = slideDir
+		local slope = 0 -- > 0 means downhill, < 0 means uphill
+
+		if hit then
+			local rawSlope = slideDir - slideDir:Dot(hit.Normal) * hit.Normal
+			if rawSlope.Magnitude > 0.001 then
+				alongSlope = rawSlope.Unit
+				slope = -alongSlope.Y
+			end
+		end
 
 		if Config.DustEnabled and hit then
 			dustTimer += dt
 			if dustTimer >= Config.DustSpawnRate then
 				dustTimer = 0
-				local puffs = math.clamp(math.floor(bv.Velocity.Magnitude / 20), 1, 3)
+				local puffs = math.clamp(math.floor(slideSpeed / 20), 1, 3)
 				SpawnDust(HRP, hit.Instance, "SlideDust", puffs)
 			end
 		else
 			dustTimer = Config.DustSpawnRate
 		end
 
-		local speed = bv.Velocity.Magnitude
-		if slope <= 0 then
-			speed = math.max(0, speed - MovementData.Data.SlideSpeedDrain * dt)
-			MovementObj.Flow.Momentum = math.max(0, MovementObj.Flow.Momentum - MovementData.Data.SlideMomentumDrain * dt)
-		else
-			speed = math.min(MovementData.Data.SlideMaxSpeed, speed + MovementData.Data.SlideSpeedGain * slope * dt)
-			MovementObj.Flow.Momentum = math.min(MovementObj.Flow.MaxMomentum or 100, MovementObj.Flow.Momentum + MovementData.Data.SlideMomentumGain * slope * dt)
+		if hit then
+			if slope <= 0.01 then -- flat or uphill
+				slideSpeed = math.max(0, slideSpeed - MovementData.Data.SlideSpeedDrain * dt)
+				MovementObj.Flow.Momentum =
+					math.max(0, MovementObj.Flow.Momentum - MovementData.Data.SlideMomentumDrain * dt)
+			else -- downhill
+				slideSpeed = math.min(
+					MovementData.Data.SlideMaxSpeed,
+					slideSpeed + MovementData.Data.SlideSpeedGain * slope * dt
+				)
+				MovementObj.Flow.Momentum = math.min(
+					MovementData.Data.SlideMomentum or MovementData.Data.SlideMaxMomentum or 100,
+					MovementObj.Flow.Momentum + MovementData.Data.SlideMomentumGain * slope * dt
+				)
+			end
 		end
 
-		if speed < MovementData.Data.SlideEndSpeed then
+		debugTimer += dt
+		if debugTimer >= 0.15 then
+			debugTimer = 0
+			print(
+				string.format(
+					"[Slide] hit=%s | slope=%.3f | alongY=%.3f | speed=%.2f (end=%.2f)",
+					tostring(hit ~= nil),
+					slope,
+					alongSlope.Y,
+					slideSpeed,
+					MovementData.Data.SlideEndSpeed or 0
+				)
+			)
+		end
+
+		if slideSpeed < MovementData.Data.SlideEndSpeed then
 			bv.Velocity = Vector3.new()
 			MovementObj.InfoTable.Slide.Stop()
 			return
 		end
 
-		bv.Velocity = slideDir * speed
+		if hit then
+			local rightVec = slideDir:Cross(hit.Normal)
+			if rightVec.Magnitude > 0.001 then
+				local unitRight = rightVec.Unit
+				local slopeForward = hit.Normal:Cross(unitRight).Unit
+				bgyro.CFrame = CFrame.fromMatrix(HRP.Position, unitRight, hit.Normal, -slopeForward)
+			end
+
+			bv.Velocity = alongSlope * slideSpeed
+		else
+			local currentY = HRP.AssemblyLinearVelocity.Y
+			local flatRight = slideDir:Cross(Vector3.new(0, 1, 0))
+			if flatRight.Magnitude > 0.001 then
+				local unitRight = flatRight.Unit
+				bgyro.CFrame = CFrame.fromMatrix(HRP.Position, unitRight, Vector3.new(0, 1, 0), -slideDir)
+			end
+			bv.Velocity = Vector3.new(slideDir.X * slideSpeed, currentY, slideDir.Z * slideSpeed)
+		end
 	end)
+
 end
 
 function CrouchModule.Start(MovementObj: ClientTypes.MovementObj)
-	pcall(function() MovementObj:CancelConflictingActions("CrouchStart") end)
+	pcall(function()
+		MovementObj:CancelConflictingActions("CrouchStart")
+	end)
 	if MovementObj.IsActing.IsSprinting or MovementObj.IsActing.IsEXSprinting then
 		CrouchModule.StartSlide(MovementObj)
 		return

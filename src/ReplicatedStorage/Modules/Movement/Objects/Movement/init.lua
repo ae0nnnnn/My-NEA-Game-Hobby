@@ -14,7 +14,6 @@ Movement.__index = Movement
 
 local AnimationsFolder = RS.Animations
 
--- Ui Stuff
 local TOP_HIDDEN = UDim2.new(-0.001, 0, -0.4, 0)
 local BOTTOM_HIDDEN = UDim2.new(-0.034, 0, 1.1, 0)
 
@@ -24,7 +23,7 @@ local Tilt_BOTTOM_HIDDEN_LEFT = UDim2.new(-1.325, 0, 2, 0)
 local Utils = require(script.Utils)
 local Type = require(RS.Modules.ClientTypes)
 
-local objTable = {} -- This stores the movementobjs
+local objTable = {}
 local SpeedMods = require(RS.Modules.Movement.Ultils.Speed)
 
 local function BaseWalkSpeed(MovementObj)
@@ -111,7 +110,6 @@ local function StartFlow(MovementObj)
 	end
 end
 
---[Module Functions]--
 function Movement.new(identifer): Type.MovementObj
 	if objTable[identifer] then
 		pcall(function()
@@ -129,6 +127,7 @@ function Movement.new(identifer): Type.MovementObj
 			IsActing = {
 				Dodging = false,
 				Diving = false,
+				GroundBouncing = false,
 				WallRunning = false,
 				Climbing = false,
 				IsSprinting = false,
@@ -176,6 +175,12 @@ function Movement.new(identifer): Type.MovementObj
 					Speed = 0,
 					Stop = function() end,
 					_CurveConn = nil,
+				},
+
+				GroundBounce = {
+					Stop = function() end,
+					_LV = nil,
+					_Track = nil,
 				},
 
 				Climb = {
@@ -483,6 +488,14 @@ function Movement:ServerRequest(action,...)
 		MovementEvent:FireServer(action)
 	end
 
+	-- GROUND BOUNCE: without this branch ServerRequest was a silent no-op, so
+	-- the server never mirrored IsActing.GroundBouncing and never armed
+	-- FallDamageImmuneUntil -- fall damage landed anyway and the bounce had
+	-- no server half. Every action a mechanic starts MUST have a branch here.
+	if action == "GroundBounce" then
+		MovementEvent:FireServer(action)
+	end
+
 	if action == "Climb" then
 		MovementEvent:FireServer(action)
 	end
@@ -578,6 +591,19 @@ function Movement:StateChecker (action: string, Ignore: boolean): boolean
 			return true
 		end
 		if self.IsActing.Climbing then
+			return true
+		end
+	elseif action == "GroundBounce" then
+		if self.IsActing.GroundBouncing then
+			return true
+		end
+		if self.IsActing.Climbing or self.IsActing.WallRunning then
+			return true
+		end
+		if self:IsDodgeLike() then
+			return true
+		end
+		if not self.States.IsGrounded then
 			return true
 		end
 	elseif action == "Climb" then
@@ -678,6 +704,10 @@ function Movement:CancelConflictingActions(requestedAction: string)
 		-- so does anything that needs the rig (a dodge, a slide, a wallrun).
 		tryStop("Dive")
 		self.IsActing.Diving = false
+	end
+	if self.IsActing.GroundBouncing then
+		tryStop("GroundBounce")
+		self.IsActing.GroundBouncing = false
 	end
 	if self.IsActing.WallRunning and requestedAction ~= "WallRunStart" and requestedAction ~= "WallRunJump" then
 		-- Wallrun Stop takes an optional reason; default nil is a normal stop

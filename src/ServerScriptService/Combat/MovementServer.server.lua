@@ -15,10 +15,14 @@ local Validator = require(SS.Modules.Movement.MovementValidator)
 local DodgeModule = require(RSModules.Movement.Mechnanics.Dodge)
 local SpeedMods = require(RSModules.Movement.Ultils.Speed)
 local CombatHelper = require(SS.Modules.Combat.CombatHelper)
+local PassiveManger = require(SS.Modules.Combat.PassiveManger)
 
 local Events = RS.Events
 local MovementEvent: RemoteEvent = Events.Movement
-local VFX_Event: RemoteEvent = Events.VFX
+-- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
+-- Boot guarantee: this script runs at server start, so requiring here
+-- creates BytenetStorage/VFX + packet IDs before any client requires it.
+local VFX = require(RS.Modules.Net.VFX)
 
 local WeaponAnims = RS.Animations.Weapons
 
@@ -27,13 +31,112 @@ local ActiveDives = {}
 local ClimbTimers = {}
 local ActiveSlideTrails = {}
 
-local function CleanupForPlayer(plr)
+local ActiveExSprintTracks: { [Model]: { track: AnimationTrack?, markerConn: RBXScriptConnection?, playedConn: RBXScriptConnection? } } = {}
+
+local function CleanupExSprintTrack(char: Model?)
+	if not char then
+		return
+	end
+	local data = ActiveExSprintTracks[char]
+	if data then
+		if data.markerConn then
+			data.markerConn:Disconnect()
+		end
+		if data.playedConn then
+			data.playedConn:Disconnect()
+		end
+		ActiveExSprintTracks[char] = nil
+	end
+end
+
+local function BindExSprintEmit(char: Model, track: AnimationTrack)
+	local existing = ActiveExSprintTracks[char]
+	if existing and existing.track == track then
+		return
+	end
+	CleanupExSprintTrack(char)
+
+	local markerConn = track:GetMarkerReachedSignal("Emit"):Connect(function()
+		if char:GetAttribute("IsEXSprinting") then
+			VFX.Ex_Sprint.sendToAll({
+				char = char,
+			})
+		end
+	end)
+
+	ActiveExSprintTracks[char] = {
+		track = track,
+		markerConn = markerConn,
+	}
+
+	track.Stopped:Once(function()
+		local current = ActiveExSprintTracks[char]
+		if current and current.track == track then
+			CleanupExSprintTrack(char)
+		end
+	end)
+end
+
+local function CheckAndBindExSprintAnim(char: Model)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local animator = hum and hum:FindFirstChildOfClass("Animator")
+	if not animator then
+		return
+	end
+
+	local currentWeapon = char:GetAttribute("CurrentWeapon")
+	local weaponFolder = currentWeapon and WeaponAnims:FindFirstChild(currentWeapon)
+	local movementFolder = weaponFolder and weaponFolder:FindFirstChild("Movement")
+	local walkCycles = movementFolder and movementFolder:FindFirstChild("WalkCycles")
+	local normalFolder = walkCycles and walkCycles:FindFirstChild("Normal")
+	local targetAnim = normalFolder and normalFolder:FindFirstChild("Sprint")
+	if not targetAnim or not targetAnim:IsA("Animation") then
+		return
+	end
+
+	-- 1. Check if the Sprint track is already playing on the replicated Animator
+	for _, track in animator:GetPlayingAnimationTracks() do
+		if track.Animation and track.Animation.AnimationId == targetAnim.AnimationId then
+			BindExSprintEmit(char, track)
+			return
+		end
+	end
+
+	-- 2. Otherwise, wait once for the track to replicate (prevents duplicate listeners on 0.5s ticks)
+	local existing = ActiveExSprintTracks[char]
+	if existing and existing.playedConn then
+		return
+	end
+
+	local playedConn: RBXScriptConnection
+	playedConn = animator.AnimationPlayed:Connect(function(track)
+		if not char.Parent or not char:GetAttribute("IsEXSprinting") then
+			CleanupExSprintTrack(char)
+			return
+		end
+
+		if track.Animation and track.Animation.AnimationId == targetAnim.AnimationId then
+			BindExSprintEmit(char, track)
+		end
+	end)
+
+	ActiveExSprintTracks[char] = {
+		playedConn = playedConn,
+	}
+end
+
+local function CleanupForPlayer(plr: Player)
 	ActiveDodges[plr] = nil
 	ActiveDives[plr] = nil
 	ActiveSlideTrails[plr] = nil
+	CleanupExSprintTrack(plr.Character)
 end
 
-MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
+-- Named (not an anonymous callback) so the landing-race rejection below can
+-- re-invoke it: the retry re-runs the FULL validation gate against the
+-- server's then-current landing stamp. retriesLeft is server-side only --
+-- it is never read from client args.
+local function HandleMovementEvent(plr, action, retriesLeft, ...)
 	local char = plr.Character
 	if not char then
 		return
@@ -42,6 +145,37 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 	--// Validation gate: provable spoofs get logged (debug: no kick), anything else is dropped.
 	local ok, reason = Validator.Validate(plr, action, ...)
 	if not ok then
+		-- TEST TELEGRAPH (Data.GroundBounceDebug): non-spoof rejections are
+		-- silent by design (ShouldKick is false for blocked/rate/untracked),
+		-- and the GroundBounce branch's own warn only fires when rejection
+		-- happens INSIDE that branch. Without this line a bounce rejected at
+		-- the gate produced zero server output while the client printed
+		-- "fired" -- the exact silence this trace exists to break.
+		if action == "GroundBounce" and MovementData.Data.GroundBounceDebug then
+			warn(string.format(
+				"[GroundBounce] server validator rejected %s: %s -- not armed",
+				plr.Name,
+				tostring(reason)
+			))
+		end
+		-- LANDING RACE RECOVERY (2026-11-09): reason "pending_landing" means
+		-- the server was still airborne when the remote arrived -- its own
+		-- Landed StateChanged fires the same millisecond but after the
+		-- network phase, so a legal bounce read the PREVIOUS landing's
+		-- stamp (repro log: "landed 11.91s ago" on a legal 328-stud fall).
+		-- Re-validate shortly; once the stamp lands the retry arms the
+		-- bounce normally. Two retries max per remote -- a genuine mid-air
+		-- spoof is still airborne on every one and stays rejected.
+		if reason == "pending_landing" and retriesLeft > 0 then
+			if MovementData.Data.GroundBounceDebug then
+				warn(string.format(
+					"[GroundBounce] landing race for %s -- re-validating in 0.05s (%d left)",
+					plr.Name,
+					retriesLeft - 1
+				))
+			end
+			task.delay(0.05, HandleMovementEvent, plr, action, retriesLeft - 1, ...)
+		end
 		if Validator.ShouldKick(reason) then
 			warn(string.format("[ANTI-CHEAT] %s illegal movement action: %s", plr.Name, tostring(action)))
 		end
@@ -64,6 +198,7 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 	if action == "SprintEnd" then
 		char:SetAttribute("Sprinting", false)
 		char:SetAttribute("IsEXSprinting", false)
+		CleanupExSprintTrack(char)
 		if MovementObj then
 			MovementObj.IsActing.IsSprinting = false
 			MovementObj.IsActing.IsEXSprinting = false
@@ -150,13 +285,12 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 
 			SoundsModule.PlaySound(SFX.SFX.Movement.LeapSound, HRP)
 
-			VFX_Event:FireAllClients(
-				"Highlight",
-				char,
-				0.9,
-				Color3.fromRGB(173, 173, 173),
-				Color3.fromRGB(176, 175, 175)
-			)
+			VFX.Highlight.sendToAll({
+				char = char,
+				duration = 0.9,
+				fill = Color3.fromRGB(173, 173, 173),
+				outline = Color3.fromRGB(176, 175, 175),
+			})
 		else
 			HRP.Anchored = false
 			Humanoid.AutoRotate = true
@@ -185,7 +319,7 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		if MovementObj then
 			MovementObj.States.ISSliding = true
 			Flowmanager.OnSlideStart(MovementObj)
-			VFX_Event:FireAllClients("Trail", char)
+			VFX.Trail.sendToAll({ char = char })
 			ActiveSlideTrails[plr] = true
 		end
 	end
@@ -197,7 +331,7 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		end
 		if ActiveSlideTrails[plr] then
 			ActiveSlideTrails[plr] = nil
-			VFX_Event:FireAllClients("TrailStop", char)
+			VFX.TrailStop.sendToAll({ char = char })
 		end
 	end
 
@@ -207,13 +341,15 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		-- Full-slide iframes (curve-completion 2026-10-15, retimed 2026-10-18):
 		-- ground mirrors the client Normal stopDur (cruiseEnd + decay = 0.40),
 		-- not the 0.25 stamina budget. Spot (no mover) inherits the same window
-		-- and matches the client SpotDodgeDuration=0.40; air 0.49.
+		-- and matches the client SpotDodgeDuration=0.40; air 0.49. Astral
+		-- Mode2 spot overrides this below (B6) with the moveset's longer
+		-- SpotDuration -- client stopDur reads the same field.
 		local Config = {
 			DashDur = MovementData.Data.DodgeCruiseEnd + MovementData.Data.DodgeDecayTime,
 			Buffer_distance = 10.0, -- Increased slightly to fully cushion network-to-physics latency
 		}
 
-		local retainedSpeed, clientPeak = ...
+		local retainedSpeed, clientPeak, isBoost = ...
 		if retainedSpeed and retainedSpeed > 0 then
 			local MaxIncoming = MovementData.Data.MaxDodgeSpeed * 2
 			local MaxRetained = MaxIncoming * MovementData.Data.DodgeMomentumRetention + 20
@@ -230,7 +366,6 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 			return
 		end
 
-		-- STAMINA VALIDATION
 		if Helpful.ManageStamina(char, action) then
 			warn(string.format("[ANTI-CHEAT] %s Stamina Spoofing for Dodge", plr.Name))
 			return
@@ -250,20 +385,60 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		end
 
 		if isAir then
-			VFX_Event:FireAllClients("Trail", char, Config.DashDur)
+			VFX.Trail.sendToAll({ char = char, duration = Config.DashDur })
+		end
+
+		-- B6 (astral-zigzag-dodge): Astral Mode2 spot dodges hold LONGER
+		-- than the generic window. The client's stopDur reads the same
+		-- moveset field (Astral.SpotDuration), so this attribute window --
+		-- which is what BlockModule.Dodging's i-frame accounting keys
+		-- off -- stays locked to the client's dodge state. A successful
+		-- spot read still releases the window early in BlockModule, and
+		-- the travel budget below is unaffected (spot never trips it: no
+		-- mover, distance ~0). Spot is ground-only (air forces W), so
+		-- this never collides with the isAir branch above.
+		if clientPeak == nil and char:GetAttribute("Element") == "Astral" and char:GetAttribute("Mode2") then
+			local spotWindowOk, astral = pcall(require, RSModules.Skills.Movesets.Astral)
+			if spotWindowOk and astral and astral.SpotDuration then
+				Config.DashDur = astral.SpotDuration
+			end
+		end
+
+		-- Astral TRAVEL window (DodgeDuration: user 0.8s ask 2026-11-12,
+		-- now 0.4 per playtest compression): Mode2 ground/air runs
+		-- Astral.DodgeDuration -- the
+		-- SAME field the client's totalDur/stopDur read -- so the Dodging
+		-- i-frame window, DodgeExpire and the travel budget below all match
+		-- the client's mover. Gated on clientPeak ~= nil (travel) AND isBoost:
+		-- tap Q (regular dodge) uses generic durations.
+		if isBoost and clientPeak ~= nil and char:GetAttribute("Element") == "Astral" and char:GetAttribute("Mode2") then
+			local travelWindowOk, astral = pcall(require, RSModules.Skills.Movesets.Astral)
+			if travelWindowOk and astral and astral.DodgeDuration then
+				Config.DashDur = astral.DodgeDuration
+			end
 		end
 
 		char:SetAttribute("Dodging", true)
 		StatusEffects.RemoveStatusEffect(char, nil, "Burn")
 
-		local element = char:GetAttribute("Element")
-		if element == "Astral" and char:GetAttribute("Mode2") then
-			VFX_Event:FireAllClients("AfterImage", char, nil, "AstralDodge")
-		end
+		-- Dodge-cast hook: the Astral afterimage (and any future talent that
+		-- overwrites the dodge mechanic) lives in PassiveManger, not here.
+		-- B5 dodge-kind threading (append-only): spot is detectable as
+		-- clientPeak == nil (Dodge.lua's SpotDodge branch sends only the
+		-- retained magnitude, no peak); air/ground comes from the
+		-- authoritative airborne check above. Kind precedence: spot > air >
+		-- ground -- spot has no mover at all, so it is the more specific case.
+		-- isBoost gates the full Astral VFX (clones, wash, glass pulses).
+		local dodgeKind = if clientPeak == nil then "spot" elseif isAir then "air" else "ground"
+		PassiveManger.OnDodgeCast(char, dodgeKind, isBoost)
 
 		-- Authoritative speed from the SAME shared formula the client uses, so the
 		-- validation budget always matches what the client can actually reach
-		-- (honors the Astral 2x dodge bonus and future AGL scaling automatically).
+		-- (honors future AGL scaling automatically; the old Astral Mode2 2x
+		-- dodge mult was removed 2026-11-09, and the small distance-only
+		-- DodgeDistanceMult that replaced it on 2026-11-12 rides THIS
+		-- function too -- see Dodge.CalculateDodgeSpeed, so legitPeak below
+		-- inherits it with no edit here).
 		local baseSpeed = DodgeModule.CalculateDodgeSpeed(MovementObj, isAir) or MovementData.Data.DodgeSpeed
 
 		-- DOUBLE JUMP -> AIR DODGE BONUS (server mirror): keeps the validation budget honest
@@ -278,8 +453,7 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		-- Now safe to start the flow transition state window
 		Flowmanager.OnDodgeStart(MovementObj)
 		MovementObj.IsActing.Dodging = true
-		char:SetAttribute("Dodging",true)
-	
+		char:SetAttribute("Dodging", true)
 
 		local StartTime = workspace:GetServerTimeNow()
 		local StartPosition = HRP.Position
@@ -410,8 +584,8 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 			end
 		end)
 
-		VFX_Event:FireAllClients("Highlight", char, 0.5, Color3.fromRGB(173, 173, 173), Color3.fromRGB(255, 255, 255))
-		VFX_Event:FireAllClients("Trail", char, 0.6)
+		VFX.Highlight.sendToAll({ char = char, duration = 0.5, fill = Color3.fromRGB(173, 173, 173), outline = Color3.fromRGB(255, 255, 255) })
+		VFX.Trail.sendToAll({ char = char, duration = 0.6 })
 	end
 
 	if action == "Dive" then
@@ -426,7 +600,6 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		if Helpful.CheckForAttributes(char, true, true, true, true, false, true, false, false) then
 			return
 		end
-
 
 		local isAir = Validator.IsAirborne(plr)
 		if not isAir then
@@ -492,8 +665,8 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 	end
 
 	if action == "WallRunJump" then
-		VFX_Event:FireAllClients("Highlight", char, 0.4, Color3.fromRGB(255, 240, 240), Color3.fromRGB(235, 235, 235))
-		VFX_Event:FireAllClients("Trail", char, 0.5)
+		VFX.Highlight.sendToAll({ char = char, duration = 0.4, fill = Color3.fromRGB(255, 240, 240), outline = Color3.fromRGB(235, 235, 235) })
+		VFX.Trail.sendToAll({ char = char, duration = 0.5 })
 		Flowmanager.OnMechanicJump(MovementObj, "WallRunJump")
 	end
 
@@ -502,6 +675,8 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		CombatHelper.ClearSwingQueue(plr)
 		-- The launch is client-side; the server mirrors the chain credit only.
 		Flowmanager.OnMechanicJump(MovementObj, "WallBounce")
+		VFX.Highlight.sendToAll({ char = char, duration = 0.4, fill = Color3.fromRGB(255, 240, 240), outline = Color3.fromRGB(235, 235, 235) })
+		VFX.Trail.sendToAll({ char = char, duration = 0.5 })
 	end
 
 	if action == "DoubleJump" then
@@ -530,13 +705,82 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 			MovementObj.IsActing.Diving = false
 		end
 
-		VFX_Event:FireAllClients("Trail", char, 0.35)
+		VFX.Trail.sendToAll({ char = char, duration = 0.35 })
 
 		-- Server-side bonus window so the dodge anti-cheat budget matches reality.
 		-- os.clock() matches the client's own LastTime timebase (see DoubleJump.lua).
 		if MovementObj and MovementObj.InfoTable and MovementObj.InfoTable.DoubleJump then
 			MovementObj.InfoTable.DoubleJump.LastTime = os.clock()
 		end
+	end
+
+	if action == "GroundBounce" then
+		-- A movement action taking over must not let a buffered M1 fire after it.
+		CombatHelper.ClearSwingQueue(plr)
+		-- Every path below is traced (Data.GroundBounceDebug): an early return
+		-- here means GroundBouncing/FallDamageImmuneUntil are NEVER armed, so
+		-- fall damage lands at +LandingWindow even though the client bounced.
+		if char:GetAttribute("Dodging") == true then
+			if MovementData.Data.GroundBounceDebug then
+				warn(string.format("[GroundBounce] server blocked %s: Dodging -- not armed", char.Name))
+			end
+			return
+		end
+		-- NOTE (2026-11-02): attack/swing no longer block here. The
+		-- hold-to-swing loop (Keybinds) fires Swing every 0.1s while M1 is
+		-- held, so the player's OWN swing is almost always in flight on the
+		-- landing frame -- gating on it meant the client bounced but this
+		-- branch early-returned before arming GroundBouncing /
+		-- FallDamageImmuneUntil, so fall damage still landed anyway. Hard
+		-- disables (stun/ragdoll/blocking) stay; ClearSwingQueue above kills
+		-- the queued resends.
+		if Helpful.CheckForAttributes(char, false, false, true, true, false, true, false, false) then
+			if MovementData.Data.GroundBounceDebug then
+				warn(string.format(
+					"[GroundBounce] server blocked %s: hard disable (Stunned=%s, IsRagdoll=%s, IsBlocking=%s) -- not armed",
+					char.Name,
+					tostring(char:GetAttribute("Stunned")),
+					tostring(char:GetAttribute("IsRagdoll")),
+					tostring(char:GetAttribute("IsBlocking"))
+				))
+			end
+			return
+		end
+
+		-- No stamina charge (removed 2026-11-01): the validator already gated
+		-- the window + fall speed off the server's own sampler.
+
+		if not MovementObj then
+			if MovementData.Data.GroundBounceDebug then
+				warn(string.format("[GroundBounce] server branch: no MovementObj for %s -- not armed", plr.Name))
+			end
+			return
+		end
+
+		MovementObj.IsActing.GroundBouncing = true
+		char:SetAttribute("GroundBouncing", true)
+		-- Set fall damage immune period: LandingWindow + BounceDuration
+		local data = MovementData.Data
+		char:SetAttribute("FallDamageImmuneUntil", os.clock() + data.GroundBounceLandingWindow + data.GroundBounceDuration)
+		if data.GroundBounceDebug then
+			print(string.format(
+				"[GroundBounce] server armed %s: GroundBouncing for %.2fs, FallDamageImmuneUntil=+%.2fs",
+				char.Name,
+				data.GroundBounceDuration,
+				data.GroundBounceLandingWindow + data.GroundBounceDuration
+			))
+		end
+
+		Flowmanager.OnMechanicJump(MovementObj, "GroundBounce")
+
+		task.delay(MovementData.Data.GroundBounceDuration, function()
+			if MovementObj and MovementObj.IsActing then
+				MovementObj.IsActing.GroundBouncing = false
+			end
+			if char and char.Parent then
+				char:SetAttribute("GroundBouncing", false)
+			end
+		end)
 	end
 
 	if action == "Climb" then
@@ -571,6 +815,7 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		if isOutOfStamina then
 			char:SetAttribute("IsEXSprinting", false)
 			char:SetAttribute("Sprinting", false)
+			CleanupExSprintTrack(char)
 			if MovementObj then
 				MovementObj.IsActing.IsEXSprinting = false
 				MovementObj.IsActing.IsSprinting = false
@@ -582,10 +827,12 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 				MovementObj.IsActing.IsEXSprinting = true
 				MovementObj.IsActing.IsSprinting = true
 			end
-		end
-	end
 
-	if action == "ExSprintEnd" then
+			-- Idempotent across the 0.5s stamina ticks: binds once per track.
+			CheckAndBindExSprintAnim(char)
+		end
+	elseif action == "ExSprintEnd" then
+		CleanupExSprintTrack(char)
 		char:SetAttribute("IsEXSprinting", false)
 		if MovementObj then
 			MovementObj.IsActing.IsEXSprinting = false
@@ -596,12 +843,17 @@ MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
 		local bonus = ...
 		Helpful.SetFlowBonus(plr, bonus)
 	end
+end
+
+MovementEvent.OnServerEvent:Connect(function(plr, action, ...)
+	HandleMovementEvent(plr, action, 2, ...)
 end)
 
 local function OnPlayerAdded(plr)
 	Validator.Track(plr)
 
-	plr.CharacterAdded:Connect(function()
+	plr.CharacterAdded:Connect(function(newChar)
+		CleanupExSprintTrack(newChar)
 		Validator.Untrack(plr)
 		Validator.Track(plr)
 	end)

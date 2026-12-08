@@ -216,7 +216,7 @@ function Sprinting.ExToggle(MovementObj: ClientTypes.MovementObj)
 		MovementObj.IsActing.IsEXSprinting = false
 		MovementObj:ServerRequest("ExSprintEnd")
 
-		local targetSpeed = SpeedMods.GetMovementSpeed(char, "ExSprintFallbackSpeed", "Sprint")
+		local targetSpeed = SpeedMods.GetMovementSpeed(char, "SprintSpeed", "Sprint")
 
 		-- FLOW ENGAGEMENT: Update flow target back down to normal sprint specs
 		FlowManager.OnSprintStart(MovementObj, targetSpeed, false)

@@ -135,13 +135,24 @@ export type DataSet = {
 	FallReductionEndMax: number,
 	FallReductionCap: number,
 	FallEndStatMax: number,
+	--// Ground Bounce
+	GroundBounceLandingWindow: number,     -- 0.3 secs window to trigger ground bounce after landing
+	GroundBounceInputWindow: number,       -- 0.2s pre-landing M1 window (matches TryGroundBounce wind-up length)
+	GroundBounceFallThreshold: number,     -- 60 - minimum fall speed required to bounce (jump-spam lands ~50)
+	GroundBounceBaseSpeed: number,         -- 60 - base forward speed floor (added before fall*ForwardFactor)
+	GroundBounceBaseLift: number,          -- 45 - base vertical lift floor (added before fall*UpFactor)
+	GroundBounceUpFactor: number,          -- 0.65 - vertical boost factor
+	GroundBounceForwardFactor: number,     -- 0.70 - horizontal boost factor
+	GroundBounceSpeedCap: number,          -- 160 - max boost magnitude
+	GroundBounceMomentumFactor: number,    -- 0.55 - boost multiplier at full momentum (1 + Momentum/MaxMomentum * factor)
+	GroundBounceDuration: number,          -- 0.5s - LinearVelocity lifetime
+	GroundBounceMissCooldown: number,      -- 0.2s lockout stamped by every whiffed attempt (anti-mash)
+	GroundBounceDebug: boolean,     -- DEBUG: prints bounce state info
 }
 
 local DataTable: DataSet = {
 	--// General
-	WalkSpeed = 16, -- literal (2026-10-18): was StarterPlayer.CharacterWalkSpeed, an
-	-- unversioned place-file property Rojo can't review -- it silently drifts
-	-- (was 22 at audit time vs the 16 everyone assumed). Tune it HERE.
+	WalkSpeed = 16, 
 	JumpHeight = StarterPlayer.CharacterJumpHeight,
 	JumpPower = 50,
 	BaseFov = 70,
@@ -152,7 +163,7 @@ local DataTable: DataSet = {
 	ExSprintSpeed = 45,
 	ExSprintFallbackSpeed = 64,
 	SprintFov = 80,
-	ExSprintFov = 85,
+	ExSprintFov = 95,
 
 	--// Dodge (retuned 2026-09-30: old peaks ran ~2x over the 10 → 14.5 target)
 	DodgeSpeed = 40,
@@ -267,7 +278,7 @@ local DataTable: DataSet = {
 	WallJumpBoostDuration = 0.15,
 	WallJumpDecayTime = 0.15,
 	WallBounceRange = 5.5,
-	WallBounceCooldown = 0.3,
+	WallBounceCooldown = 0.5,
 	WallBouncePush = 55,
 	WallJumpWallDirBlend = 0.25,
 	WallJumpRetainFactor = 0.6,
@@ -324,6 +335,19 @@ local DataTable: DataSet = {
 	FallReductionEndMax = 0.5,
 	FallReductionCap = 1.0,
 	FallEndStatMax = 99,
+	--// Ground Bounce
+	GroundBounceLandingWindow = 0.3,
+	GroundBounceInputWindow = 0.2,
+	GroundBounceFallThreshold = 60,
+	GroundBounceBaseSpeed = 60,
+	GroundBounceBaseLift = 45,
+	GroundBounceUpFactor = 0.65,
+	GroundBounceForwardFactor = 0.70,
+	GroundBounceSpeedCap = 160,
+	GroundBounceMomentumFactor = 0.55,
+	GroundBounceDuration = 0.5,
+	GroundBounceMissCooldown = 0.2,
+	GroundBounceDebug = true,
 }
 
 Data.Data = DataTable
