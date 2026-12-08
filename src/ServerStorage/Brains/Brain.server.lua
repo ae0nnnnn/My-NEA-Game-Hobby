@@ -241,8 +241,18 @@ local States = {
 		Exit = function(obj) end,
 	},
 	Chase = {
+		-- Remeber to add chase breaking as you get hunted for all entrinty 
 		Enter = function(obj)
 			obj.timeSinceNoTarget = 0
+			-- AGGRO transform: an element NPC steps nothing -> Mode1 the first
+			-- time it starts pursuing. `not Mode1` is load-bearing: without it,
+			-- every re-aggro (leash re-entry Idle->Chase, Combat->Chase range
+			-- flicker) would find Mode1 already true and ProgressPhase would
+			-- advance to Mode2, skipping the Phase2At threshold entirely.
+			-- ProgressPhase itself guards Element (beasts) and IsTransforming.
+			if obj.npc and obj.npc.Element and not char:GetAttribute("Mode1") then
+				obj.npc:ProgressPhase()
+			end
 		end,
 		Update = function(obj, delaT)
 			-- event-driven: don't poll here, subscription handles it with 0.2215 delay
