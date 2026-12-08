@@ -7,7 +7,8 @@ local StarterPlayer = game:GetService("StarterPlayer")
 local Events = RS.Events
 local SSModule = SS.Modules
 local WeaponAnimsFolder = RS.Animations.Weapons
-local VFX_Event = Events.VFX
+-- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
+local VFX = require(RS.Modules.Net.VFX)
 local MovementEvent: RemoteEvent = Events.Movement
 
 local HelpfullModule = require(SSModule.Other.Helpful)
@@ -80,7 +81,12 @@ function ParryModule.ParryAttempt(char, npc)
 	if not ParryCD.Hypr[Identifer] or tick() - ParryCD.Hypr[Identifer] > hyprLock then -- Reversing the if statment to see if that works
 		char:SetAttribute("HyprParry", true)
 		char:SetAttribute("HyprExpire", tick() + 6 / 60)
-		VFX_Event:FireAllClients("HighlightBlink", WeaponModel, Color3.new(0.980392, 0.572549, 0.003922), 0.1, 0.1)
+		VFX.HighlightBlink.sendToAll({
+			target = WeaponModel,
+			fill = Color3.new(0.980392, 0.572549, 0.003922),
+			duration = 0.1,
+			blinkSpeed = 0.1,
+		})
 		print(char:GetAttribute("HyprParry"))
 	end
 
@@ -126,6 +132,8 @@ function ParryModule.ParryAttempt(char, npc)
 		if not plr then HelpfullModule.RemoveGlobalMult(char, "parry") end
 		HelpfullModule.ResetMobility(char)
 		char:SetAttribute("Stunned", false)
+		char:SetAttribute("HyprParry", false)
+		char:SetAttribute("Parrying", false)
 
 		if char:GetAttribute("HoldingBlock") then
 			BlockModule.ActivateBlocking(char)

@@ -12,7 +12,8 @@ local WeaponsAnimations = RS.Animations.Weapons
 
 local CombatEvent = Events.Combat
 local UI_Update = Events.UI_Update
-local VFX_Event = Events.VFX
+-- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
+local VFX = require(RS.Modules.Net.VFX)
 local MovementEvent = Events.Movement
 
 local SoundsModule = require(RS.Modules.Combat.SoundsModule)
@@ -73,16 +74,14 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		-- Resolve attacker's element object for dodge count
 		local attackerPlr = game.Players:GetPlayerFromCharacter(char)
 		local attackerObj = attackerPlr and plrModule.GetPLRFromPlayer(attackerPlr) or attackerNpcObject
-		local attackerDodges = 0
-		if attackerObj and attackerObj.Element then
-			attackerDodges = attackerObj.Element.Data.Dodges or 0
-		end
+	
 
 		-- Resolve defender's element object for dodge count
 		local defenderObj = Eplr and plrModule.GetPLRFromPlayer(Eplr) or Enpc
 		local defenderDodges = 0
 		if defenderObj and defenderObj.Element then
-			defenderDodges = defenderObj.Element.Data.Dodges or 0
+			local defState = defenderObj.Element:GetState(eChar)
+			defenderDodges = defState and defState.Dodges or 0
 		end
 
 		local P_eff = StatFormulas.WeaponPoints(WPN_Points)
@@ -115,9 +114,20 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		end
 		local armoured = stop
 
-		local PassiveCheckDmg, isCrit, damageAlreadydealt = PassiveManger.M1LandedPassive(attackerObj, defenderObj, Truedamage, STAT_POINTS)
+		-- 4th return (hitConnected) separates "defender negated the hit"
+		-- (Time dodge: no refund) from "damage deferred to a DoT" (Karma:
+		-- the attack connected, refund still owed). See PassiveManger.
+		local PassiveCheckDmg, isCrit, damageAlreadydealt, hitConnected =
+			PassiveManger.M1LandedPassive(attackerObj, defenderObj, Truedamage, STAT_POINTS)
 
-	
+		-- PvE level bonus applies LAST: input is final damage after passives,
+		-- crit and WPN points. NPC defenders only — PvP untouched.
+		if Enpc then
+			local pveBonus = char:GetAttribute("PveDmgBonus") or 0
+			if pveBonus > 0 then
+				PassiveCheckDmg = math.ceil(PassiveCheckDmg * (1 + pveBonus))
+			end
+		end
 
 		if damageAlreadydealt == false then
 			HelpfulModule.DamageDealer(eChar, PassiveCheckDmg)
@@ -128,7 +138,7 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		-- END/SPT builds aren't punished. Normal_Hitbox only (Revenge/Blink
 		-- are separate functions); NPC attackers have no pools; normal MF
 		-- timer bump so the touch never triggers the overflow punish.
-		if attackerNpcObject == nil and damageAlreadydealt == false then
+		if attackerNpcObject == nil and hitConnected ~= false then
 			local maxStam = char:GetAttribute("MaxStamina") or 100
 			local maxMana = char:GetAttribute("MaxMana") or 100
 			local maxMF = char:GetAttribute("MaxMF") or 100
@@ -173,32 +183,30 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		if not armoured then
 			ServerCombatModule.stopAnims(eHum)
 		end
-		if attackerDodges and attackerDodges > 1 then
+		if defenderDodges and defenderDodges > 1 then -- not attacker
 			print("Dodged hitbox VFX")
 		else
-			VFX_Event:FireAllClients("CombatEffects", RS.Effects.Combat.Blood, Hit.CFrame, 3)
+			VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Blood, cframe = Hit.CFrame, destroytime = 3 })
 		end
 
 		if isCrit then
 			if char:GetAttribute("Element") == "Astral" then
-				VFX_Event:FireAllClients(
-					"Highlight",
-					eChar,
-					0.5,
-					Color3.fromRGB(255, 0, 0),
-					Color3.fromRGB(138, 0, 229)
-				)
+				VFX.Highlight.sendToAll({
+					char = eChar,
+					duration = 0.5,
+					fill = Color3.fromRGB(255, 0, 0),
+					outline = Color3.fromRGB(138, 0, 229),
+				})
 			else
-				VFX_Event:FireAllClients("Highlight", eChar, 0.5, Color3.fromRGB(255, 0, 0), Color3.fromRGB(255, 0, 0))
+				VFX.Highlight.sendToAll({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 0, 0), outline = Color3.fromRGB(255, 0, 0) })
 			end
 		else
-			VFX_Event:FireAllClients(
-				"Highlight",
-				eChar,
-				0.5,
-				Color3.fromRGB(255, 255, 255),
-				Color3.fromRGB(246, 211, 211)
-			)
+			VFX.Highlight.sendToAll({
+				char = eChar,
+				duration = 0.5,
+				fill = Color3.fromRGB(255, 255, 255),
+				outline = Color3.fromRGB(246, 211, 211),
+			})
 		end
 
 		SoundsModule.PlaySound(WeaponSounds[weapon].Combat.Hit, eChar.Torso)
@@ -206,7 +214,7 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		if defenderDodges and defenderDodges > 1 then
 			local hitAnim = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnim):Play()
-			VFX_Event:FireAllClients("AfterImage", eChar, hitAnim, nil)
+			VFX.AfterImage.sendToAll({ char = eChar, anim = hitAnim })
 		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
@@ -273,22 +281,24 @@ function module.Revenge_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		local revengeDefenderObj = Eplr and plrModule.GetPLRFromPlayer(Eplr)
 		local revengeDefenderDodges = 0
 		if revengeDefenderObj and revengeDefenderObj.Element then
-			revengeDefenderDodges = revengeDefenderObj.Element.Data.Dodges or 0
+			local defState = revengeDefenderObj.Element:GetState(eChar)
+			revengeDefenderDodges = defState and defState.Dodges or 0
 		elseif Enpc and Enpc.Element then
-			revengeDefenderDodges = Enpc.Element.Data.Dodges or 0
+			local defState = Enpc.Element:GetState(eChar)
+			revengeDefenderDodges = defState and defState.Dodges or 0
 		end
 
 		if revengeDefenderDodges and revengeDefenderDodges > 1 then
 			local hitAnimDodge = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnimDodge):Play()
-			VFX_Event:FireAllClients("AfterImage", eChar, hitAnimDodge, nil)
+			VFX.AfterImage.sendToAll({ char = eChar, anim = hitAnimDodge })
 		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
 
 		SoundsModule.PlaySound(WeaponSounds[weapon].Combat.Hit, eChar.Torso)
-		VFX_Event:FireAllClients("CombatEffects", RS.Effects.Combat.Blood, Hit.CFrame, 3)
-		VFX_Event:FireAllClients("Highlight", eChar, 0.5, Color3.fromRGB(255, 255, 255), Color3.fromRGB(246, 211, 211))
+		VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Blood, cframe = Hit.CFrame, destroytime = 3 })
+		VFX.Highlight.sendToAll({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 255), outline = Color3.fromRGB(246, 211, 211) })
 
 		if not armoured then
 			module.BodyVelocity(eChar.HumanoidRootPart, char.HumanoidRootPart, 12, 0.2)
@@ -335,21 +345,23 @@ function module.Blink_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		local blinkDefenderObj = Eplr and plrModule.GetPLRFromPlayer(Eplr)
 		local blinkDefenderDodges = 0
 		if blinkDefenderObj and blinkDefenderObj.Element then
-			blinkDefenderDodges = blinkDefenderObj.Element.Data.Dodges or 0
+			local defState = blinkDefenderObj.Element:GetState(eChar)
+			blinkDefenderDodges = defState and defState.Dodges or 0
 		elseif Enpc and Enpc.Element then
-			blinkDefenderDodges = Enpc.Element.Data.Dodges or 0
+			local defState = Enpc.Element:GetState(eChar)
+			blinkDefenderDodges = defState and defState.Dodges or 0
 		end
 
 		if blinkDefenderDodges and blinkDefenderDodges > 1 then
 			local hitAnim = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnim):Play()
-			VFX_Event:FireAllClients("AfterImage", eChar, hitAnim, nil)
+			VFX.AfterImage.sendToAll({ char = eChar, anim = hitAnim })
 		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
 
 		SoundsModule.PlaySound(WeaponSounds[weapon].Combat.Hit, eChar.Torso)
-		VFX_Event:FireAllClients("Highlight", eChar, 0.5, Color3.fromRGB(255, 255, 255), Color3.fromRGB(37, 33, 33))
+		VFX.Highlight.sendToAll({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 255), outline = Color3.fromRGB(37, 33, 33) })
 		eHum:TakeDamage(20)
 
 		-- Same mint as Normal_Hitbox: victim + attacker both tag.

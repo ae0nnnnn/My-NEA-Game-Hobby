@@ -25,7 +25,8 @@ local AP_CHAIN_WINDOW = 0.18
 
 local AP_Table = {}
 
-local VFX_Event: RemoteEvent = Events.VFX
+-- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
+local VFX = require(RSModules.Net.VFX)
 local MovementEvent: RemoteEvent = Events.Movement
 
 local SoundsModule = require(RSModules.Combat.SoundsModule)
@@ -36,6 +37,8 @@ local StunHandler = require(SSModule.Other.StunHandlerV2)
 local IntentService = require(SSModule.Combat.IntentService)
 local SkillInfo = require(SSModule.Dictionaries.SkillInfo)
 local CombatTagService = require(SSModule.Combat.CombatTagService)
+local Movement = require(RSModules.Movement.Objects.Movement)			
+local FlowManager = require(RSModules.Movement.Ultils.Flow)
 
 local function ResetMobility(char)
 	-- Delegate to the shared implementation (AGL + speed multiplier + flow bonus).
@@ -209,15 +212,15 @@ function module.HyprParrying(char, eChar, npc)
 	local Defenderhitstop =
 		eChar.Humanoid.Animator:LoadAnimation(WeaponAnimsFolder[EcurrentWeapon].Blocking.HyprParryLanded) --- Its a a one frame animation for hitstop
 
-	VFX_Event:FireAllClients("HyprParry", char, eChar)
+	VFX.HyprParry.sendToAll({ char = char, echar = eChar })
 
 	-- Hypr cam shake punch 1 (impact): both screens wrecked, short fade so it dies in hitstop.
 	local atkPlr = players:GetPlayerFromCharacter(char)
 	if plr then
-		VFX_Event:FireClient(plr, "CustomShake", 6, 12, 0, 0.45)
+		VFX.CustomShake.sendTo({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 0.45 }, plr)
 	end
 	if atkPlr then
-		VFX_Event:FireClient(atkPlr, "CustomShake", 6, 12, 0, 0.45)
+		VFX.CustomShake.sendTo({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 0.45 }, atkPlr)
 	end
 
 	local tag = Instance.new("ObjectValue", eChar)
@@ -243,18 +246,16 @@ function module.HyprParrying(char, eChar, npc)
 
 	-- Hypr cam shake punch 2 (release): rides the FOV 55->70 pull.
 	if plr then
-		VFX_Event:FireClient(plr, "CustomShake", 4, 8, 0, 0.6)
+		VFX.CustomShake.sendTo({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 0.6 }, plr)
 	end
 	if atkPlr then
-		VFX_Event:FireClient(atkPlr, "CustomShake", 4, 8, 0, 0.6)
+		VFX.CustomShake.sendTo({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 0.6 }, atkPlr)
 	end
 	char:SetAttribute("Stunned", false)
 	eChar:SetAttribute("Stunned", false)
 	char:SetAttribute("Iframes", false)
 	HRP.Anchored = false
 	EHRP.Anchored = false
-	-- Parrier state clears explicitly here (no Ended reliance); Hypr_Recover
-	-- flavor below still plays until a punish cancels it via stopAnims.
 	clearParryState(eChar, npc)
 
 	if char:GetAttribute("BreakMeter") then
@@ -307,7 +308,6 @@ function module.HyprParrying(char, eChar, npc)
 		end)
 	end)
 
-	-- Hypr-parry punish pierces armour by design (earned punish).
 	StunHandler.Stun(char.Humanoid, 0.8, 2, 0, true, nil, "Hypr")
 
 	Result = "Hypr-Parried"
@@ -322,7 +322,6 @@ function module.Parrying(char, eChar, hitPos, npc)
 	if identifier then
 		Combat_Data.APFrames[identifier] = tick() + AP_WINDOW
 		AP_Table[identifier] = false
-		-- StatesViewer mirror (display-only, tick() base).
 		eChar:SetAttribute("APExpire", tick() + AP_WINDOW)
 	end
 	if ParryAnims[identifier] then
@@ -330,7 +329,6 @@ function module.Parrying(char, eChar, hitPos, npc)
 		-- Kill the parry anims to prevent the rest of the parry process from being ran so cooldowns are not triggered
 	end
 	-- Parrier (eChar) state clears explicitly: TryParry is stopped above, so
-	-- .Ended may never fire — punish must not wait on anim-event luck.
 	clearParryState(eChar, npc)
 
 	local currentWeapon = eChar:GetAttribute("CurrentWeapon")
@@ -348,7 +346,7 @@ function module.Parrying(char, eChar, hitPos, npc)
 		eChar:SetAttribute("Blocking", 0)
 	end
 
-	VFX_Event:FireAllClients("CombatEffects", RS.Effects.Combat.Parry, hitPos, 3)
+	VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Parry, cframe = hitPos, destroytime = 3 })
 	SoundsModule.PlaySound(WeaponSounds[eChar:GetAttribute("CurrentWeapon")].Blocking.Parry, eChar.Torso)
 
 	local attackerIntent = IntentService.GetIntent(char, npc)
@@ -369,9 +367,9 @@ function module.Parrying(char, eChar, hitPos, npc)
 		:Play()
 	local plr = players:GetPlayerFromCharacter(char)
 	if plr then
-		VFX_Event:FireClient(plr, "CustomShake", 4, 8, 0, 1.2)
+		VFX.CustomShake.sendTo({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 1.2 }, plr)
 	end
-	VFX_Event:FireAllClients("Highlight", eChar, 1, Color3.new(1, 1, 0), Color3.new(0.894118, 0.607843, 0.0588235))
+	VFX.Highlight.sendToAll({ char = eChar, duration = 1, fill = Color3.new(1, 1, 0), outline = Color3.new(0.894118, 0.607843, 0.0588235) })
 
 	Result = "Parried"
 
@@ -400,17 +398,13 @@ function module.APParrying(char, eChar, hitPos, npc)
 	eChar:SetAttribute("Parrying", false)
 	eChar:SetAttribute("HyprParry", false)
 
-	VFX_Event:FireAllClients("CombatEffects", RS.Effects.Combat.Parry, hitPos, 3)
+	VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Parry, cframe = hitPos, destroytime = 3 })
 	SoundsModule.PlaySound(WeaponSounds[eChar:GetAttribute("CurrentWeapon")].Blocking.Parry, eChar.Torso)
 
 	eChar.Humanoid.Animator:LoadAnimation(WeaponAnimsFolder[eChar:GetAttribute("CurrentWeapon")].Blocking.ParryLanded):Play()
 
-	VFX_Event:FireAllClients("Highlight", eChar, 0.2, Color3.new(1, 1, 0), Color3.new(0.894118, 0.607843, 0.0588235))
+	VFX.Highlight.sendToAll({ char = eChar, duration = 0.2, fill = Color3.new(1, 1, 0), outline = Color3.new(0.894118, 0.607843, 0.0588235) })
 
-	-- AP punish (punish pass §2): uninterruptible skills (ParryInterupt false)
-	-- keep their hitbox ticking but the attacker is still rooted + marked;
-	-- interruptible attackers eat the full stop. Stun pierces armour (earned
-	-- punish, §8 rule). Mirrors the intent pattern in Parrying above.
 	local attackerIntent = IntentService.GetIntent(char, npc)
 	local skillData = SkillInfo.getSkill(attackerIntent)
 	local interrupt = not skillData or skillData.ParryInterupt ~= false
@@ -427,7 +421,7 @@ function module.APParrying(char, eChar, hitPos, npc)
 
 	local attackerPlr = players:GetPlayerFromCharacter(char)
 	if attackerPlr then
-		VFX_Event:FireClient(attackerPlr, "CustomShake", 2, 4, 0, 0.5)
+		VFX.CustomShake.sendTo({ magnitude = 2, roughness = 4, fadeIn = 0, fadeOut = 0.5 }, attackerPlr)
 	end
 
 	Result = "Parried"
@@ -436,9 +430,9 @@ function module.APParrying(char, eChar, hitPos, npc)
 end
 
 function module.GuardBreak(char)
-	VFX_Event:FireAllClients("CombatEffects", RS.Effects.Combat.GuardBreak, char.HumanoidRootPart.CFrame, 3)
+	VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.GuardBreak, cframe = char.HumanoidRootPart.CFrame, destroytime = 3 })
 
-	VFX_Event:FireAllClients("Highlight", char, 2, Color3.fromRGB(255, 255, 0), Color3.fromRGB(170, 170, 0))
+	VFX.Highlight.sendToAll({ char = char, duration = 2, fill = Color3.fromRGB(255, 255, 0), outline = Color3.fromRGB(170, 170, 0) })
 
 	ServerCombatModule.stopAnims(char.Humanoid)
 
@@ -454,7 +448,7 @@ function module.GuardBreak(char)
 
 	local plr = players:GetPlayerFromCharacter(char)
 	if plr then
-		VFX_Event:FireClient(plr, "CustomShake", 6, 12, 0, 2)
+		VFX.CustomShake.sendTo({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 2 }, plr)
 	end
 
 	-- Guard-break punish pierces armour by design (earned punish).
@@ -513,24 +507,17 @@ function module.Dodging(char, eChar, hitpos)
 	local currentWeapon = eChar:GetAttribute("CurrentWeapon")
 	local dir = eChar:GetAttribute("CurrentMoveKey")
 
-	-- nil = no key update yet this life, which is definitionally a spot.
 	if dir == "None" or dir == nil then
-		-- Spot evade success: visual on the DODGER (was: attacker), then
-		-- success-cancel -- recovery ends now, punish window opens.
-		-- Visual is best-effort (weapon may lack a Dodging.None entry);
-		-- the state release below is not.
 		local weaponFolder = currentWeapon and WeaponAnimsFolder[currentWeapon] or nil
 		local Anim = weaponFolder and weaponFolder.Dodging and weaponFolder.Dodging.None or nil
 		if Anim then
-			VFX_Event:FireAllClients("AfterImage", eChar, Anim, nil)
+			VFX.AfterImage.sendToAll({ char = eChar, anim = Anim })
 		end
 
 		eChar:SetAttribute("Dodging", false)
 		-- Server-side early release (lazy requires: npc -> CombatHelper ->
 		-- Helpful -> BlockModule would cycle at the top).
 		pcall(function()
-			local Movement = require(RSModules.Movement.Objects.Movement)
-			local FlowManager = require(RSModules.Movement.Ultils.Flow)
 			local ePlr = players:GetPlayerFromCharacter(eChar)
 			local eMovement = ePlr and Movement.GetMovementObj(ePlr) or nil
 			if not eMovement then
@@ -556,15 +543,7 @@ function module.Dodging(char, eChar, hitpos)
 			end
 		end)
 
-		-- Got-dodged punish (locked 2026-10-18): a clean spot read earns the
-		-- parry treatment. 0.35 stun = parry parity, closes the counter-race
-		-- (attacker re-init was ~swingReset while the dodger chewed M1 startup).
-		-- Spot ONLY: directional dodges are a passive whiff, no stun. Stun
-		-- pierces armour ("pierce since it's not an attack" — earned-punish
-		-- parity with Parried/AP). Interrupt gate mirrors Parrying():
-		-- uninterruptible skills keep their action. StunHandler wipes
-		-- PostDodgeMark on the STUNNED char (attacker) only, so the dodger's
-		-- bank above survives its 1.0s window.
+		-- Landed Spot dodges would stun attacker
 		local attackerIntent = IntentService.GetIntent(char, nil)
 		local skillData = SkillInfo.getSkill(attackerIntent)
 		if not skillData or skillData.ParryInterupt ~= false then
@@ -591,11 +570,9 @@ function module.Dodging(char, eChar, hitpos)
 		if dodgerPlr then
 			MovementEvent:FireClient(dodgerPlr, "DodgeLanded")
 		end
-		-- Once i make the dodge landed vfx it would go here play the vfx at hitpos
+		-- Once i make the dodge landed vfx it would go here play the vfx at hitpos its lowkey just going to be a couple lines that tunes thier colours to skintone
 	end
 
-	-- Spot and directional share this path: every successful evade tags the
-	-- dodger (eChar) against the attacker (char), minting momentum.
 	PassiveManger.DodgeLanded(eChar, char)
 	-- SoundsModule.PlaySound() this would be used once i made a dodge landed sound
 	return "Dodged"
@@ -615,23 +592,19 @@ function module.Blocking(char, enemyChar, damage, hitPos)
 		CombatTagService.TagCombat(enemyChar, char)
 		enemyChar.Humanoid:TakeDamage(ChipDmg)
 
-		print(ChipDmg)
-
 		if enemyChar:GetAttribute("Blocking") >= 100 then
 			module.GuardBreak(enemyChar)
 			Result = "GuardBroken"
 			return Result
 		end
 
-		VFX_Event:FireAllClients("Highlight", enemyChar, 0.5, Color3.fromRGB(255, 255, 0), Color3.fromRGB(255, 255, 0))
+		VFX.Highlight.sendToAll({ char = enemyChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 0), outline = Color3.fromRGB(255, 255, 0) })
 
-		VFX_Event:FireAllClients("CombatEffects", RS.Effects.Combat.Block, hitPos, 3)
+		VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Block, cframe = hitPos, destroytime = 3 })
 
 		SoundsModule.PlaySound(WeaponSounds[enemyChar:GetAttribute("CurrentWeapon")].Blocking.Blocked, enemyChar.Torso)
 
-		enemyChar.Humanoid.Animator
-			:LoadAnimation(WeaponAnimsFolder[enemyChar:GetAttribute("CurrentWeapon")].Blocking.Blocked)
-			:Play()
+		enemyChar.Humanoid.Animator:LoadAnimation(WeaponAnimsFolder[enemyChar:GetAttribute("CurrentWeapon")].Blocking.Blocked):Play()
 
 		Result = "Blocked"
 		return Result

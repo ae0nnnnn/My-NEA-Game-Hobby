@@ -12,12 +12,9 @@ end)
 
 camShake:Start()
 
+-- Stage 1 ByteNet migration: Events.VFX "CustomShake" action → Net/VFX.CustomShake.
+local VFX = require(RS.Modules.Net.VFX)
 
-
-RS.Events.VFX.OnClientEvent:Connect(function(action,...)
-	if action  == "CustomShake" then
-		local magnitude, roughness, fadeInTime, fadeOutTime = ...
-		
-		camShake:ShakeOnce(magnitude, roughness, fadeInTime, fadeOutTime)
-	end
+VFX.CustomShake.listen(function(d)
+	camShake:ShakeOnce(d.magnitude, d.roughness, d.fadeIn, d.fadeOut)
 end)

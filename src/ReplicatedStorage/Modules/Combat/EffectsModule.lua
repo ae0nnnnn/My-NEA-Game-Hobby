@@ -10,6 +10,7 @@ local localplr = PLayers.LocalPlayer
 local cam = workspace.CurrentCamera
 
 
+
 local hiddenElements = {}
 local TOP_HIDDEN = UDim2.new(-0.001, 0, -0.4, 0)
 local BOTTOM_HIDDEN = UDim2.new(-0.034, 0, 1.1, 0)
@@ -116,6 +117,140 @@ function module.EmitEffect(Targeteffect, cframe, destroytime)
 	end
 
 	Debris:AddItem(effect, destroytime)
+end
+
+-- Glass distortion ball (Hypr Parry / Multi-Part Skills plan, "VFX
+-- additions" 2026-10-13). General-purpose, NOT Hypr-specific: spawn
+-- small right before impact, tween size up while fading to full
+-- transparency, destroy. Signature and opts shape are LOCKED by the plan:
+--   module.GlassPulse(cframe, { startSize, endSize, stretch, duration })
+--   stretch = "Uniform" (all axes) | "Horizontal" (X/Z out, Y squashed)
+-- Low-graphics accepted as-is (locked): Glass degrades to plain
+-- transparency -- the effect must still read as an expanding/fading
+-- sphere with zero distortion.
+-- Occlusion: a Highlight child with DepthMode AlwaysOnTop forces the
+-- engine to always render the ball regardless of occlusion (user
+-- intent 2026-11-11). Both transparencies are held at 1 per user --
+-- the Highlight is deliberately invisible (no fill wash, no outline);
+-- it exists only for its render-forcing side effect. Kept in place for
+-- the ball's whole life, never tweened -- but destroyed BEFORE the ball
+-- when the tween completes (see the Completed handler): the forced
+-- render keeps the glass sun-glare on screen even at Transparency = 1,
+-- so ball + highlight dying on the same frame reads as the ball
+-- "snapping out of existence" (user 2026-11-14).
+
+local INVERSE_SPHERE = RS.Effects.InverseSphere
+
+function module.GlassPulse(cframe: CFrame, opts: {
+    startSize: number?,
+    endSize: number?,
+    stretch: ("Uniform" | "Horizontal")?,
+    duration: number?,
+    startTransparency: number?,
+    fadePower: number?, -- 1 = linear, >1 holds lensing longer then drops, <1 drops early
+    debugPrint: boolean?,
+}?)
+    opts = opts or {}
+    local startSize = opts.startSize or 1.5
+    local endSize = opts.endSize or 6
+    local stretch = opts.stretch or "Uniform"
+    local duration = opts.duration or 0.35 * 3
+    -- User 2026-11-11: out-of-range transparency (>1) is deliberate
+    -- engine-quirk abuse that increases the lensing of the glass ball at
+    -- editor quality level 17 (our setting). Do NOT "fix" this to a legal
+    -- 0-1 value -- the out-of-range value IS the effect.
+    local startTransparency = opts.startTransparency or 3
+    local startReflectance =  0
+    local highlightKillFraction =  1
+    local fadePower = opts.fadePower or 1
+
+    local ball: BasePart = INVERSE_SPHERE:Clone()
+    ball.Material = Enum.Material.Glass
+    ball.Color = Color3.new(1, 1, 1)
+    ball.Size = Vector3.one * startSize
+    ball.Transparency = startTransparency
+    ball.Reflectance = startReflectance or 0
+    ball.Anchored = true
+    ball.CanCollide = false
+    ball.CanQuery = false
+    ball.CanTouch = false
+    ball.CFrame = cframe
+    pcall(function()
+        ball.CollisionGroup = "VFX_Models"
+    end)
+
+    local highlight = Instance.new("Highlight")
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.FillTransparency = 1
+    highlight.OutlineTransparency = 1
+    highlight.FillColor = Color3.new(1, 1, 1)
+    highlight.OutlineColor = Color3.new(1, 1, 1)
+    highlight.Parent = ball
+
+    ball.Parent = workspace.VFX
+
+    local targetSize = if stretch == "Horizontal"
+        then Vector3.new(endSize, startSize, endSize)
+        else Vector3.one * endSize
+
+    -- Safety net
+    task.delay(duration + 1, function()
+        if ball.Parent then
+            ball:Destroy()
+        end
+    end)
+
+    TS:Create(
+        ball,
+        TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        { Size = targetSize }
+    ):Play()
+
+    -- Transparency is driven manually so the curve is adjustable.
+    local startReflect = ball.Reflectance
+    local t0 = os.clock()
+    local highlightKilled = false
+    local lastTick = -1
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if not ball.Parent then
+            conn:Disconnect()
+            return
+        end
+
+        local a = math.clamp((os.clock() - t0) / duration, 0, 1)
+        local eased = a ^ fadePower
+        ball.Transparency = startTransparency + (1 - startTransparency) * eased
+        if startReflectance then
+            ball.Reflectance = startReflect * (1 - eased)
+        end
+
+        if not highlightKilled and a >= highlightKillFraction then
+            highlightKilled = true
+            highlight:Destroy()
+        end
+
+        if opts.debugPrint then
+            local tick = math.floor(a * 20)
+            if tick ~= lastTick then
+                lastTick = tick
+                print(string.format("a=%.2f  transparency=%.3f", a, ball.Transparency))
+            end
+        end
+
+        if a >= 1 then
+            conn:Disconnect()
+            if highlight.Parent then
+                highlight:Destroy()
+            end
+            RunService.Heartbeat:Wait()
+            if ball.Parent then
+                ball:Destroy()
+            end
+        end
+    end)
+
+    return ball
 end
 
 
@@ -228,6 +363,278 @@ function module.triggerEffects(parentObject, char, customOffset)
 	return EffectPart
 end
 
+-- ===== Ghost overlay (Option B: one fullscreen camera-synced ViewportFrame) =====
+-- Astral dodge ghosts render inside a single ViewportFrame whose Camera copies
+-- workspace.CurrentCamera.CFrame/FieldOfView every frame (bound at
+-- RenderPriority.Camera + 1 so it tracks AFTER the camera resolves), so clones
+-- parented at true world CFrames line up with the real world while drawing
+-- ON TOP of it. The ScreenGui sits at DisplayOrder -1: over the 3D scene,
+-- under every default-order GUI (HUD).
+--
+-- ViewportFrame rules that shaped this (wiki: sources/viewport-frame-always-on-top):
+--   * lighting is LOCAL to the viewport -- Ambient/LightColor/LightDirection
+--     are set once here (full-bright ambient; see EnsureGhostOverlay);
+--     instance lights (PointLight etc.) do NOT render inside a viewport, so
+--     the old astral PointLight was dropped.
+--   * Highlight does NOT render inside a viewport either (engine limit,
+--     devforum-confirmed) -- the astral wash is the viewport's LightColor
+--     (#E87FD7), not a fill and not part.Color.
+--   * per-ghost fade tweens part Transparency -- ImageTransparency would fade
+--     the WHOLE viewport at once.
+--   * content under PlayerGui is LocalScript-valid: clones MUST keep the
+--     Script/LocalScript/ModuleScript strip or Animate runs inside ghosts.
+-- Refcounted (Retain/Release): the last ghost out tears down the gui and the
+-- render-step binding, so the overlay only exists while ghosts are alive.
+local GHOST_OVERLAY_NAME = "AstralGhostOverlay"
+local GHOST_RENDER_STEP = "AstralGhostOverlaySync"
+local GHOST_MAX_LIFE = 2 -- hard expiry per ghost; the normal scatter-fade releases ~1s
+
+type GhostOverlay = {
+	gui: ScreenGui,
+	viewport: ViewportFrame,
+	camera: Camera,
+	active: number,
+}
+
+local GhostOverlay: GhostOverlay? = nil
+
+local function EnsureGhostOverlay(): GhostOverlay
+	if GhostOverlay then
+		-- Gui re-homed (PlayerGui clear) rather than recreated, so the
+		-- refcount carried on this table stays valid for live ghosts.
+		if not GhostOverlay.gui.Parent then
+			GhostOverlay.gui.Parent = localplr:FindFirstChild("PlayerGui") or localplr:WaitForChild("PlayerGui")
+		end
+		return GhostOverlay
+	end
+
+	local playerGui = localplr:FindFirstChild("PlayerGui") or localplr:WaitForChild("PlayerGui")
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = GHOST_OVERLAY_NAME
+	gui.IgnoreGuiInset = true
+	gui.ResetOnSpawn = false -- survives respawns; nothing else should clear it
+	-- ScreenGui has NO BackgroundTransparency (LayerCollector, not a GuiObject)
+	-- -- assigning one throws "not a valid member" at runtime. The see-through
+	-- layer is the ViewportFrame below, which DOES own the property.
+	gui.DisplayOrder = -1 -- under HUD, over the world
+
+	local viewport = Instance.new("ViewportFrame")
+	viewport.Name = "GhostViewport"
+	viewport.Size = UDim2.fromScale(1, 1)
+	viewport.BackgroundTransparency = 1
+	-- Viewport lighting is local and can't reproduce the workspace's stack
+	-- (Ambient + OutdoorAmbient + sun), so ghosts came out "a slightly
+	-- darker colour of my model" (user 2026-11-09). Full-bright ambient
+	-- renders parts at their exact albedo -- never darker than the source
+	-- model -- and the directional term is the tint: user 2026-11-11 moved
+	-- the astral wash off part.Color and onto LightColor (#E87FD7) so
+	-- clones keep their real colors underneath. Only the Astral dodge
+	-- (Astral.Dodge) renders into this viewport; generic AfterImage
+	-- clones live in workspace.VFX under world Lighting and never see
+	-- this.
+	viewport.Ambient = Color3.new(1, 1, 1)
+	viewport.LightColor = Color3.fromRGB(232, 127, 215)
+	viewport.LightDirection = Vector3.new(-1, -1, -1)
+	viewport.Parent = gui
+
+	local liveCam = workspace.CurrentCamera
+	local camera = Instance.new("Camera")
+	camera.Name = "GhostCamera"
+	camera.FieldOfView = liveCam and liveCam.FieldOfView or 70
+	camera.CFrame = liveCam and liveCam.CFrame or CFrame.identity
+	camera.Parent = viewport
+	viewport.CurrentCamera = camera
+
+	gui.Parent = playerGui
+
+	local overlay: GhostOverlay = { gui = gui, viewport = viewport, camera = camera, active = 0 }
+	GhostOverlay = overlay
+
+	RunService:BindToRenderStep(GHOST_RENDER_STEP, Enum.RenderPriority.Camera.Value + 1, function()
+		local camNow = workspace.CurrentCamera
+		if not camNow or not overlay.gui.Parent then
+			return
+		end
+		overlay.camera.CFrame = camNow.CFrame
+		overlay.camera.FieldOfView = camNow.FieldOfView
+	end)
+
+	return overlay
+end
+
+local function RetainGhostOverlay(): GhostOverlay
+	local overlay = EnsureGhostOverlay()
+	overlay.active += 1
+	return overlay
+end
+
+local function ReleaseGhostOverlay()
+	local overlay = GhostOverlay
+	if not overlay then
+		return
+	end
+	overlay.active = math.max(0, overlay.active - 1)
+	if overlay.active > 0 then
+		return
+	end
+	RunService:UnbindFromRenderStep(GHOST_RENDER_STEP)
+	overlay.gui:Destroy()
+	GhostOverlay = nil
+end
+
+-- ===== Neutral viewport ghost primitive (public) =====
+-- Spawn/hold/fade machinery extracted out of EffectsModule's old Astral
+-- dodge choreography (skill-refactor step 1) so a viewport ghost is a
+-- primitive ANY skill or mechanic can compose -- Astral uses it, it does
+-- not own it.
+-- It owns only the generic lifecycle:
+--   * clone + strip: Script/LocalScript/ModuleScript/BillboardGui/Highlight
+--     must not survive into a PlayerGui ViewportFrame (Animate would run
+--     inside the ghost; Highlight cannot render in a viewport at all)
+--   * overlay refcount, retained BEFORE the risky source reads, plus the
+--     GHOST_MAX_LIFE backstop so a mid-spawn error cannot wedge the gui
+--   * placement into the overlay viewport (optional lateral offset)
+--   * optional frozen pose (LoadAnimation -> Play(0) -> AdjustSpeed(0))
+--   * idempotent tween-out
+-- Astral POLICY stays in Astral.Dodge: the clone schedule, the stagger
+-- rules, the pink wash, the turn beats and the glass pulses.
+export type GhostEntry = {
+	clone: Model,
+	release: () -> (),
+	faded: boolean,
+}
+
+function module.SpawnViewportGhost(sourceChar: Model, opts: {
+	-- 0 = full-opacity parts. 0.6 was playtested and rejected 2026-11-09
+	-- ("0.6 doesnt work"); blink/restore paths keep it at 0.
+	baseTransparency: number?,
+	-- Frozen pose: play this animation on the clone and park it.
+	pose: Animation?,
+	poseTime: number?,
+	-- Signed lateral shift applied after parenting (Astral's rung offset).
+	offset: Vector3?,
+	-- Per-ghost hard expiry; the normal fade releases well before this.
+	lifetime: number?,
+}?): GhostEntry
+	local o = opts or {}
+
+	-- Required for :Clone(); the branch used to set this once at its head.
+	sourceChar.Archivable = true
+
+	local clone = sourceChar:Clone() :: Model
+	clone.Humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	clone.Name = "AfterImage" .. sourceChar.Name
+
+	for _, part in pairs(clone:GetDescendants()) do
+		-- Scripts MUST go: the clone lives under a PlayerGui ScreenGui, where
+		-- LocalScripts are live and Animate would fight the frozen dodge
+		-- track. An inherited Highlight (e.g. HyprVfx's, adornee'd to the
+		-- source) goes too -- the tint is the viewport's LightColor. Everything
+		-- else visual STAYS -- Decal/Texture/TextureID are the point of the
+		-- overlay (full-color ghosts).
+		if part:IsA("Script") or part:IsA("LocalScript") or part:IsA("ModuleScript") or part:IsA("BillboardGui") or part:IsA("Highlight") then
+			part:Destroy()
+		end
+		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+			part.Transparency = o.baseTransparency or 0
+			part.CollisionGroup = "VFX_Models"
+			part.CanCollide = false
+			part.Anchored = true
+		end
+	end
+
+	-- Retain BEFORE the risky source reads below: if the source char dies
+	-- mid-spawn, the safety delay still releases the overlay refcount
+	-- instead of wedging the gui on screen.
+	local overlay = RetainGhostOverlay()
+	local released = false
+	local function releaseGhost()
+		if released then return end
+		released = true
+		ReleaseGhostOverlay()
+	end
+	task.delay(o.lifetime or GHOST_MAX_LIFE, function()
+		if clone and clone.Parent then
+			clone:Destroy()
+		end
+		releaseGhost()
+	end)
+
+	local sourceRoot = sourceChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+	clone.HumanoidRootPart.Transparency = 1
+	if sourceRoot then
+		clone.HumanoidRootPart.CFrame = sourceRoot.CFrame
+	end
+	clone.HumanoidRootPart.Anchored = true
+	clone.Parent = overlay.viewport
+
+	if o.offset then
+		clone:PivotTo(clone:GetPivot() + o.offset)
+	end
+
+	if o.pose then
+		local animTrack = clone.Humanoid.Animator:LoadAnimation(o.pose)
+		animTrack:Play(0)
+		animTrack:AdjustSpeed(0)
+		animTrack.TimePosition = o.poseTime or 0.12
+	end
+
+	return { clone = clone, release = releaseGhost, faded = false }
+end
+
+-- Idempotent tween-out: the entry is flagged FIRST, so the stagger rule, the
+-- shared end-fade loop and the GHOST_MAX_LIFE backstop all become no-ops for
+-- an already-dissolved ghost (`release` guards its own double-call too).
+-- `dur` defaults to the 0.2s shared end fade; the stagger rule passes the
+-- much shorter CloneOutDur.
+function module.FadeViewportGhost(entry: GhostEntry, dur: number?)
+	if not entry or entry.faded then
+		return
+	end
+	entry.faded = true
+	local fadeDur = dur or 0.2
+	local fadeClone = entry.clone
+	if not fadeClone then
+		entry.release()
+		return
+	end
+	local fadeParts = {}
+	for _, part in ipairs(fadeClone:GetDescendants()) do
+		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+			table.insert(fadeParts, part)
+		end
+	end
+	if #fadeParts == 0 then
+		fadeClone:Destroy()
+		entry.release()
+		return
+	end
+	local tweensLeft = #fadeParts
+	for _, part in ipairs(fadeParts) do
+		local t = TS:Create(part, TweenInfo.new(fadeDur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Transparency = 1,
+		})
+		t.Completed:Connect(function()
+			tweensLeft -= 1
+			if tweensLeft <= 0 then
+				if fadeClone then fadeClone:Destroy() end
+				entry.release()
+			end
+		end)
+		t:Play()
+	end
+end
+
+-- NEUTRAL-ONLY (skill-event refactor step 6, 2026-11-14): the old dodge
+-- branch is gone -- Astral dodge VFX lives in
+-- Astral.Dodge (Movesets/Astral/init.lua) and arrives on ByteNet
+-- Net/Combat.InformClientSkill (PassiveManger -> ClientSkillManager ->
+-- DispatchMoveset; migrated off Events.Skill 2026-11-26). type is the
+-- append-only 3rd wire value: every remaining sender (HitService,
+-- BlockModule, PassiveManger generic ghosts, CombatHelper) passes nil,
+-- so this is the generic clone path only. The B5 dodge kind left this
+-- signature with the branch -- it rides InformClientSkill now.
 function module.AfterImage(char, anim, type, overrideCF)
 	if type == nil then
 		local clone = RS.Effects.AfterImage:Clone()
@@ -270,206 +677,6 @@ function module.AfterImage(char, anim, type, overrideCF)
 				}):Play()
 			end
 		end)
-	else
-		if type == "AstralDodge" then
-			char.Archivable = true
-
-			local function GetDodgeTrack(char)
-				local letter = char:GetAttribute("CurrentMoveKey") or "W"
-				if letter == "None" then letter = "W" end
-				return RS.Animations.Weapons.ShootingStar.Dodging[letter] or RS.Animations.Weapons.ShootingStar.Dodging.W
-			end
-
-			local sourceTrack = GetDodgeTrack(char)
-
-			local Colors = {
-				{ Fill = Color3.fromRGB(119, 0, 255), Outline = Color3.fromRGB(113, 5, 255) },
-				{ Fill = Color3.fromRGB(170, 0, 255), Outline = Color3.fromRGB(140, 0, 200) },
-				{ Fill = Color3.fromRGB(80, 0, 200), Outline = Color3.fromRGB(60, 0, 180) },
-				{ Fill = Color3.fromRGB(200, 50, 255), Outline = Color3.fromRGB(170, 30, 220) },
-				{ Fill = Color3.fromRGB(50, 100, 255), Outline = Color3.fromRGB(30, 80, 220) },
-			}
-
-			local FillTransparency = -1 -- was
-			local BlinkCycles = 3
-			local BlinkStepDuration = 0.07
-
-			-- Afterimage spawn window tracks the dodge's full travel (cruise
-			-- 0.15 + decay 0.25 = 0.40), not the old 0.25 early-clear value —
-			-- the trail should cover the whole dash the state now covers.
-			local DodgeDuration = 0.40
-			local CloneInterval = 0.04
-			local CloneCount = math.max(1, math.floor(DodgeDuration / CloneInterval))
-
-			coroutine.wrap(function()
-				for i = 1, CloneCount do
-					task.wait(CloneInterval)
-					if not char then break end
-
-					local clone = char:Clone() :: Model
-					clone.Humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-					clone.Name = "AfterImage"..char.Name
-
-					local colorIndex = (i - 1) % #Colors + 1
-					local startColor = Colors[colorIndex]
-					local nextColor = Colors[colorIndex % #Colors + 1]
-
-					local Highlight = clone:FindFirstChildOfClass("Highlight") or Instance.new("Highlight")
-					Highlight.Parent = clone
-					Highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop  -- was occluded
-					Highlight.FillTransparency = FillTransparency
-					Highlight.FillColor = startColor.Fill
-					Highlight.OutlineTransparency =  1  -- was 0.5
-					Highlight.OutlineColor = startColor.Outline
-
-					local PointLight = Instance.new("PointLight", clone.HumanoidRootPart)
-					PointLight.Brightness = 2.5
-					PointLight.Color = startColor.Fill
-					PointLight.Range = 6
-					PointLight.Shadows = false
-
-					for _, part in pairs(clone:GetDescendants()) do
-						if part:IsA("Script") or part:IsA("LocalScript") or part:IsA("ModuleScript") or part:IsA("BillboardGui") then
-							part:Destroy()
-						end
-						if part:IsA("Decal") or part:IsA("Texture") then
-							part:Destroy()
-						end
-						if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-							if part:IsA("MeshPart") then part.TextureID = "" end
-							part.Transparency = 0.5
-							part.CollisionGroup = "VFX_Models"
-							part.CanCollide = false
-							part.Anchored = true
-							part.Color = startColor.Outline
-						end
-					end
-
-					clone.Parent = workspace.VFX
-					clone.HumanoidRootPart.Transparency = 1
-					clone.HumanoidRootPart.CFrame = char.HumanoidRootPart.CFrame
-					clone.HumanoidRootPart.Anchored = true
-
-					if sourceTrack then
-						local animTrack = clone.Humanoid.Animator:LoadAnimation(sourceTrack)
-						animTrack:Play(0)
-						animTrack:AdjustSpeed(0)
-						animTrack.TimePosition = 0.12
-					end
-
-					TS:Create(Highlight, TweenInfo.new(1.2, Enum.EasingStyle.Linear), {
-						FillColor = nextColor.Fill,
-						OutlineColor = nextColor.Outline,
-					}):Play()
-
-				
-
-					TS:Create(PointLight, TweenInfo.new(1.2, Enum.EasingStyle.Linear), {
-						Color = nextColor.Fill,
-					}):Play()
-
-					task.delay(0.15 + (i * 0.02), function()
-						if not clone then return end
-
-						coroutine.wrap(function()
-							local blinkParts = {}
-							local baseCFrames = {}
-							for _, part in ipairs(clone:GetDescendants()) do
-								if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-									table.insert(blinkParts, part)
-									baseCFrames[part] = part.CFrame
-								end
-							end
-
-							local function BlinkAll(partTransparency)
-								for _, part in ipairs(blinkParts) do
-									TS:Create(part, TweenInfo.new(BlinkStepDuration, Enum.EasingStyle.Linear), {
-										Transparency = partTransparency,
-									}):Play()
-								end
-							end
-
-							local vibrating = true
-							task.spawn(function()
-								while vibrating do
-									local offset = Vector3.new(
-										(math.random() - 0.8) * 0.4,
-										(math.random() - 0.8) * 0.4,
-										(math.random() - 0.8) * 0.4
-									)
-									for _, part in ipairs(blinkParts) do
-										part.CFrame = baseCFrames[part] * CFrame.new(offset)
-									end
-									task.wait(1 / 50)
-								end
-								for _, part in ipairs(blinkParts) do
-									part.CFrame = baseCFrames[part]
-								end
-							end)
-
-							for _ = 1, BlinkCycles do
-								if not clone then return end
-								local blinkOut = TS:Create(Highlight, TweenInfo.new(BlinkStepDuration, Enum.EasingStyle.Linear), {
-									FillTransparency = 1,
-								})
-								BlinkAll(1)
-								blinkOut:Play()
-								blinkOut.Completed:Wait()
-
-								if not clone then return end
-								local blinkIn = TS:Create(Highlight, TweenInfo.new(BlinkStepDuration, Enum.EasingStyle.Linear), {
-									FillTransparency = FillTransparency,
-								})
-								BlinkAll(0.5)
-								blinkIn:Play()
-								blinkIn.Completed:Wait()
-							end
-
-							vibrating = false
-							task.wait()
-
-							if not clone then return end
-
-							for _, part in ipairs(clone:GetDescendants()) do
-								if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-									local randDir = Vector3.new(
-										math.random(-100, 100) / 100,
-										math.random(20, 60) / 100,
-										math.random(-100, 100) / 100
-									).Unit
-									local targetPos = part.Position + randDir * math.random(3, 8) + Vector3.new(0, math.random(2, 5), 0)
-									local targetSize = part.Size * math.random(110, 130) / 100
-
-									TS:Create(part, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-										CFrame = CFrame.new(targetPos) * part.CFrame.Rotation,
-										Size = targetSize,
-									}):Play()
-
-									TS:Create(part, TweenInfo.new(0.2, Enum.EasingStyle.Linear), {
-										Transparency = 1,
-									}):Play()
-								end
-							end
-
-							local fadeOut = TS:Create(Highlight, TweenInfo.new(0.2, Enum.EasingStyle.Linear), {
-								FillTransparency = 1,
-								OutlineTransparency = 1,
-							})
-							fadeOut.Completed:Connect(function()
-								if clone then clone:Destroy() end
-							end)
-							fadeOut:Play()
-
-							if PointLight then
-								TS:Create(PointLight, TweenInfo.new(0.2, Enum.EasingStyle.Linear), {
-									Brightness = 0,
-								}):Play()
-							end
-						end)()
-					end)
-				end
-			end)()
-		end
 	end
 end
 
@@ -778,6 +985,288 @@ function module.WindupVFX(char: Model, weaponTarget: string?)
 			Debris:AddItem(clone, 3)
 		end
 	end
+end
+
+-- Flicker (Time Mode1 R swap VFX): tween every BasePart (and every
+-- Decal/Texture -- faces keep rendering on a fully transparent head, so
+-- they must fade WITH the body: user 2026-11-12 "faces do not like the
+-- invis and highlight combo ... applies on the flickers ... add the fix
+-- to the flicker function") under a model between its ORIGINAL
+-- transparency and 1, very quickly -- default 4 pulses over 0.25s,
+-- Linear. Originals are stamped per run so parts whose base
+-- transparency isn't 0 restore exactly. Each run takes a per-model token:
+-- a newer call bumps it, cancels the in-flight run's tweens, restores the
+-- originals that run stamped, and takes over -- so overlapping flickers can
+-- never strand a part at Transparency = 1.
+--
+-- Optional 4th arg holdInvisible: nil = legacy behavior (end restored to
+-- originals). A number runs the Astral dodge sequence under ONE token --
+-- flicker OUT ending invisible, hold that many seconds, flicker IN ending
+-- visible -- so a WeaponSwap flicker mid-sequence still supersedes cleanly.
+local FlickerTokens: { [Model]: number } = {}
+local FlickerTweens: { [Model]: { Tween } } = {}
+local FlickerOriginals: { [Model]: { [BasePart | Decal | Texture]: number } } = {}
+
+local function FlickerImpl(model: Model, pulses: number?, duration: number?, holdInvisible: number?)
+	local nPulses = pulses or 4
+	local totalDuration = duration or 0.25
+	local halfPulse = (totalDuration / nPulses) / 2
+	local tweenInfo = TweenInfo.new(halfPulse, Enum.EasingStyle.Linear)
+
+	-- Supersede: bump the token (the old run exits at its next check),
+	-- cancel its tweens mid-flight, restore the originals IT stamped so this
+	-- run stamps from true base values rather than a half-faded state.
+	local token = (FlickerTokens[model] or 0) + 1
+	FlickerTokens[model] = token
+	local oldTweens = FlickerTweens[model]
+	if oldTweens then
+		for _, tw in oldTweens do
+			tw:Cancel()
+		end
+		FlickerTweens[model] = nil
+	end
+	local oldOriginals = FlickerOriginals[model]
+	if oldOriginals then
+		for part, trans in oldOriginals do
+			if part.Parent then
+				part.Transparency = trans
+			end
+		end
+		FlickerOriginals[model] = nil
+	end
+
+	-- BaseParts AND surface textures: the face (Decal/Texture) keeps
+	-- rendering on a fully transparent head, so it fades with the body
+	-- instead of floating through the invisibility.
+	local parts: { BasePart | Decal | Texture } = {}
+	local originals: { [BasePart | Decal | Texture]: number } = {}
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
+			table.insert(parts, d)
+			originals[d] = d.Transparency
+		end
+	end
+	if #parts == 0 then
+		FlickerTokens[model] = nil
+		return
+	end
+	FlickerOriginals[model] = originals
+
+	local tweens: { Tween } = {}
+	FlickerTweens[model] = tweens
+
+	-- This run still owns the model: no newer token AND the originals table
+	-- is still this run's (token values can recycle after a full supersede
+	-- cycle completes during a long hold, so identity-check the table too).
+	local function owned(): boolean
+		return FlickerTokens[model] == token and FlickerOriginals[model] == originals
+	end
+
+	-- One phase = one tween pass over every part (and face). Cancel first:
+	-- the wait below can end slightly before a tween completes, and two
+	-- tweens writing the same property in the same frame fight each other.
+	local function phase(target: (BasePart | Decal | Texture) -> number)
+		for _, tw in tweens do
+			tw:Cancel()
+		end
+		table.clear(tweens)
+		for _, part in ipairs(parts) do
+			if part.Parent then
+				local tw = TS:Create(part, tweenInfo, { Transparency = target(part) })
+				tw:Play()
+				table.insert(tweens, tw)
+			end
+		end
+	end
+
+	for i = 1, nPulses do
+		if not owned() then
+			return -- superseded; the newer run owns restore/cleanup
+		end
+		phase(function()
+			return 1
+		end)
+		task.wait(halfPulse)
+
+		if not owned() then
+			return
+		end
+		-- Astral sequence (holdInvisible set): the LAST pulse lands on
+		-- invisible instead of returning to base -- that is the "flicker
+		-- out" half; the hold + flicker-in below follow it.
+		if holdInvisible ~= nil and i == nPulses then
+			break
+		end
+		phase(function(part)
+			return originals[part]
+		end)
+		task.wait(halfPulse)
+	end
+
+	if holdInvisible ~= nil then
+		-- HOLD invisible for the dodge travel window, then flicker back in:
+		-- appear/disappear pairs landing on the base (visible) state.
+		if holdInvisible > 0 then
+			task.wait(holdInvisible)
+		end
+		if not owned() then
+			return
+		end
+		for i = 1, nPulses do
+			phase(function(part)
+				return originals[part]
+			end)
+			task.wait(halfPulse)
+
+			if not owned() then
+				return
+			end
+			if i < nPulses then
+				phase(function()
+					return 1
+				end)
+				task.wait(halfPulse)
+			end
+		end
+	end
+
+	-- Exact restore (the last tween already lands on it -- belt and braces)
+	-- and release the model's slot so the next flicker starts clean.
+	if not owned() then
+		return
+	end
+	for _, part in ipairs(parts) do
+		if part.Parent then
+			part.Transparency = originals[part]
+		end
+	end
+	FlickerTokens[model] = nil
+	FlickerTweens[model] = nil
+	FlickerOriginals[model] = nil
+end
+
+-- SnapVanish (Astral travel dodge, 2026-11-15): instant vanish + hold +
+-- fade-in, ALL under the SAME token/originals tables as Flicker. Why
+-- here and not inline: a spot flicker mid-travel must supersede the snap
+-- cleanly -- if SnapVanish had private state, it would stamp "invisible"
+-- as the base and the spot flicker-in would restore INVISIBLE forever.
+-- Sharing FlickerTokens/FlickerOriginals gives that supersede invariant
+-- for free. Rejected: adding a snap flag to Flicker itself (user:
+-- "flicker should just stay flicker and nothing else"), and an inline
+-- snap in init.lua (cannot see Flicker's state, recreates the lockout).
+-- Face safety: also stamps Decal/Texture (the documented face-fix
+-- design) -- harmless if faces were never the issue, catastrophic if
+-- they were. Signature matches Flicker's public wrapper: SnapVanish(model,
+-- holdSeconds) -> task.spawns internally.
+local function SnapVanishImpl(model: Model, holdSeconds: number)
+	-- Supersede: same token bump + restore as FlickerImpl
+	local token = (FlickerTokens[model] or 0) + 1
+	FlickerTokens[model] = token
+	local oldTweens = FlickerTweens[model]
+	if oldTweens then
+		for _, tw in oldTweens do
+			tw:Cancel()
+		end
+		FlickerTweens[model] = nil
+	end
+	local oldOriginals = FlickerOriginals[model]
+	if oldOriginals then
+		for part, trans in oldOriginals do
+			if part.Parent then
+				part.Transparency = trans
+			end
+		end
+		FlickerOriginals[model] = nil
+	end
+
+	-- BaseParts AND surface textures (Decal/Texture) -- same set as
+	-- FlickerImpl so a superseding flicker restores the true base.
+	local parts: { BasePart | Decal | Texture } = {}
+	local originals: { [BasePart | Decal | Texture]: number } = {}
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
+			table.insert(parts, d)
+			originals[d] = d.Transparency
+		end
+	end
+	if #parts == 0 then
+		FlickerTokens[model] = nil
+		return
+	end
+	FlickerOriginals[model] = originals
+
+	local tweens: { Tween } = {}
+	FlickerTweens[model] = tweens
+
+	local function owned(): boolean
+		return FlickerTokens[model] == token and FlickerOriginals[model] == originals
+	end
+
+	-- INSTANT vanish: set Transparency = 1 on everything THIS FRAME
+	-- (no tween, no wait). This is the "snap trans to 1".
+	for _, part in ipairs(parts) do
+		if part.Parent then
+			part.Transparency = 1
+		end
+	end
+
+	-- HOLD invisible for the travel window
+	if holdSeconds > 0 then
+		task.wait(holdSeconds)
+	end
+	if not owned() then
+		return
+	end
+
+	-- FADE IN: one smooth tween over ~0.125s (matching the old fade-in
+	-- half-pulse) back to original transparencies. Quad Out fronts the
+	-- return so the reappear reads snappy.
+	local fadeDur = 0.125
+	local fadeInfo = TweenInfo.new(fadeDur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	for _, part in ipairs(parts) do
+		if part.Parent then
+			local tw = TS:Create(part, fadeInfo, { Transparency = originals[part] })
+			tw:Play()
+			table.insert(tweens, tw)
+		end
+	end
+	-- Wait for the fade tweens to finish
+	task.wait(fadeDur)
+
+	if not owned() then
+		return
+	end
+
+	-- Exact restore (the last tween already lands on it -- belt and braces)
+	-- and release the model's slot so the next flicker starts clean.
+	for _, part in ipairs(parts) do
+		if part.Parent then
+			part.Transparency = originals[part]
+		end
+	end
+	FlickerTokens[model] = nil
+	FlickerTweens[model] = nil
+	FlickerOriginals[model] = nil
+end
+
+function module.SnapVanish(model: Model?, holdSeconds: number?)
+	if not model then
+		return
+	end
+	task.spawn(SnapVanishImpl, model, holdSeconds or 0)
+end
+
+-- Public entry: spawn so CombatVFXHandler's serial OnClientEvent thread
+-- never yields for the flicker's full duration (a blocking handler queues
+-- every other VFX event behind it). Overlapping calls on the same model
+-- are resolved by the token/supersede guard inside FlickerImpl.
+-- holdInvisible (4th arg, optional) runs the Astral dodge sequence:
+-- flicker out -> hold invisible -> flicker in, all under one token.
+function module.Flicker(model: Model?, pulses: number?, duration: number?, holdInvisible: number?)
+	if not model then
+		return
+	end
+	task.spawn(FlickerImpl, model, pulses, duration, holdInvisible)
 end
 
 -- Run the function.
