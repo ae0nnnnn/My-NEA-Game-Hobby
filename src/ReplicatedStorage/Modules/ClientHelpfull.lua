@@ -38,7 +38,9 @@ end
 
 
 
-function module.CheckForAttributes(char, attack, swing, stun, ragdoll, equipped, blocking, Dodging, Sprinting, EXSprint)
+-- Append-only #11 (casting): mirror of Helpful.CheckForAttributes.
+-- NEVER reorder the 10 existing params -- callers pass positionally.
+function module.CheckForAttributes(char, attack, swing, stun, ragdoll, equipped, blocking, Dodging, Sprinting, EXSprint, casting)
 	local attacking = char:GetAttribute("Attacking")
 	local swinging = char:GetAttribute("Swing")
 	local stunned = char:GetAttribute("Stunned")
@@ -48,6 +50,7 @@ function module.CheckForAttributes(char, attack, swing, stun, ragdoll, equipped,
 	local isDodging = char:GetAttribute("Dodging")
 	local isSprinting = char:GetAttribute("Sprinting")
 	local isEXSprinting = char:GetAttribute("IsEXSprinting")
+	local isCasting = char:GetAttribute("Casting")
 
 	local stop = false
 
@@ -76,6 +79,9 @@ function module.CheckForAttributes(char, attack, swing, stun, ragdoll, equipped,
 		stop = true
 	end
 	if EXSprint and isEXSprinting then
+		stop = true
+	end
+	if casting and isCasting then
 		stop = true
 	end
 	return stop

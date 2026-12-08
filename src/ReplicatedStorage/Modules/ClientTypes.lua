@@ -6,6 +6,7 @@ export type MovementObjData = {
 	IsActing: { -- Flags for if they are using the movement system
 		Dodging: boolean,
 		Diving: boolean, -- Dive is its own mechanic (Mechnanics/Dive.lua), separate from the dash
+		GroundBouncing: boolean, -- Ground Bounce is its own mechanic (Mechnanics/GroundBounce.lua), M1 on landing
 		WallRunning: boolean,
 		Climbing: boolean,
 		IsSprinting: boolean,
@@ -22,7 +23,10 @@ export type MovementObjData = {
 		-- Landing-window stub (bounce/roll plan): stamped on Landed.
 		JustLandedAt: number?, -- os.clock of the last Landed frame
 		LastFallSpeed: number?, -- downward entry speed at that Landed
-		WasDiving: boolean?, -- camera pitched down through the fall
+		WasDiving: boolean?, -- dive-state captured before teardown (IsActing.Diving at the Landed frame)
+		-- Pre-landing input buffer (GroundBounce): M1 pressed within 0.1s before landing.
+		LastM1PressTime: number?,
+		GroundBounceCooldownUntil: number?, -- os.clock until a whiffed attempt's MissCooldown expires
 	},
 
 	_attributeSignals: { [string]: any },
@@ -56,6 +60,12 @@ export type MovementObjData = {
 			Speed: number, -- Current dive speed along the fall line
 			Stop: () -> (),
 			_CurveConn: RBXScriptConnection?, -- Active dive heartbeat (nil when idle)
+		},
+
+		GroundBounce: {
+			Stop: () -> (),
+			_LV: LinearVelocity?, -- Active bounce mover (nil when idle)
+			_Track: AnimationTrack?, -- Cached bounce anim track (nil when idle)
 		},
 
 		Climb: {
@@ -165,6 +175,15 @@ export type ElementBase = {
 	Mode1Init: ((self: ElementBase, char: Model) -> ())?,
 	Mode2Init: ((self: ElementBase, char: Model) -> ())?,
 	RevengeCounter: ((self: ElementBase, char: Model, target: Model) -> ())?,
+	-- A2 plain-module refactor: per-char state accessor (see ServerTypes).
+	GetState: (self: ElementBase, char: Model) -> { [string]: any }?,
+}
+
+export type SkillInfo = {
+	Phase: string?,
+	EnemyChar: Instance?,
+	Kind: string?,
+	Extra: { [string]: any }?,
 }
 
 return {}
