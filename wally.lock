@@ -5,7 +5,12 @@ registry = "test"
 [[package]]
 name = "daniel-alt/the-game"
 version = "0.1.0"
-dependencies = [["Signal", "sleitnick/signal@1.5.0"], ["Timer", "sleitnick/timer@2.0.0"]]
+dependencies = [["ByteNet", "ffrostflame/bytenet@0.4.6"], ["Signal", "sleitnick/signal@1.5.0"], ["Timer", "sleitnick/timer@2.0.0"]]
+
+[[package]]
+name = "ffrostflame/bytenet"
+version = "0.4.6"
+dependencies = []
 
 [[package]]
 name = "sleitnick/signal"
