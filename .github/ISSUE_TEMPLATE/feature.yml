@@ -1,0 +1,79 @@
+name: Feature or change
+description: New work, or a change to how something currently works.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a **specification**, not a to-do note. Write it before the
+        branch exists, so "done" is decided while you can still change it.
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What this achieves, in one or two sentences. The outcome,
+        not the implementation.
+      placeholder: "Let the player cancel a dodge into a wallrun without losing momentum."
+    validations:
+      required: true
+
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Done when
+      description: |
+        Concrete, checkable acceptance criteria. This is what the PR's
+        self-review will be measured against — vague criteria produce PRs
+        nobody can honestly approve.
+      placeholder: |
+        - [ ] Dodging into a wall within 0.2s transitions to wallrun
+        - [ ] Momentum is preserved across the transition
+        - [ ] Type exports updated in ClientTypes/ServerTypes
+    validations:
+      required: true
+
+  - type: textarea
+    id: rejected
+    attributes:
+      label: Approaches already rejected
+      description: |
+        Alternatives you considered and ruled out, with the reason. This is
+        the most valuable field in the form — it stops future-you from
+        re-proposing the thing you already argued yourself out of.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Movement
+        - Combat
+        - Skills
+        - NPCs / AI
+        - Data / persistence
+        - UI
+        - Networking
+        - Tooling / build
+        - Documentation
+    validations:
+      required: true
+
+  - type: dropdown
+    id: size
+    attributes:
+      label: Expected size
+      description: A guess. Used to decide whether this needs splitting.
+      options:
+        - Small — one branch, one PR
+        - Medium — may need splitting
+        - Large — definitely needs splitting into sequential PRs
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional context
+      description: Links to related issues or Vault docs. Optional.

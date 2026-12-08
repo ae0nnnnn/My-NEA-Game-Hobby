@@ -1,0 +1,71 @@
+name: Bug
+description: Something behaves incorrectly.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write this **before** touching the code. If you are filing it after the
+        fix, it is a receipt, not a spec — useful, but it stopped preventing
+        anything.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The observed behaviour, as concretely as you can.
+      placeholder: "Dodging into a wall during ground bounce leaves the character stuck in the land state."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+      description: The correct behaviour. If you cannot state this, the bug is
+        not yet well understood — that is a finding worth recording.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps. Reproducibility is the whole value of the issue.
+      placeholder: |
+        1. Equip any weapon
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Movement
+        - Combat
+        - Skills
+        - NPCs / AI
+        - Data / persistence
+        - UI
+        - Networking
+        - Tooling / build
+        - Documentation
+    validations:
+      required: true
+
+  - type: input
+    id: commit
+    attributes:
+      label: Broken since
+      description: Commit SHA or branch. If you know it, bisecting later is
+        trivial. If not, leave blank.
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional context
+      description: Screenshots, logs, suspected cause. Optional.
