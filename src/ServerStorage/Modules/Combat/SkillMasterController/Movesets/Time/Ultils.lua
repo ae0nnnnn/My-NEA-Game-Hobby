@@ -25,6 +25,7 @@ local WeaponsModels = RS.Models.Weapons
 local WeaponsWeld = RS.Welds.Weapons
 -- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
 local VFX = require(RS.Modules.Net.VFX)
+local Net = require(RS.Modules.Net.NetworkModule)
 local Welds = Combat_Data.Welds
 local EquipAnims = Combat_Data.EquipAnims
 local IdleAnims = Combat_Data.IdleAnims
@@ -266,7 +267,10 @@ function Ut.Mode1_R(self: TimeSelf, char: Model)
 		end
 
 
-		VFX.Flicker.sendToAll({ char = char })
+		local charHRP = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if charHRP then
+			Net.Flicker({ char = char }, charHRP.CFrame)
+		end
 		st.WeaponCounter = (st.WeaponCounter % #arsenal) + 1
 		CooldownManager.Set(Identifier, "WeaponSwap")
 

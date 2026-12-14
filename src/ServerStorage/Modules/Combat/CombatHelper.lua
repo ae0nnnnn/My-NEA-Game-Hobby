@@ -35,6 +35,7 @@ local AIRBORNE_STATES = {
 
 -- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
 local VFX = require(RS.Modules.Net.VFX)
+local Net = require(RS.Modules.Net.NetworkModule)
 
 local Connections = {}
 
@@ -354,7 +355,7 @@ function module.Attack(char, npc)
 			local Result = HitServiceModule.Normal_Hitbox(char, currentWeapon, humanoid, npc, hit, HitAnim)
 			print(Result)
 		end)
-		VFX.SwingEffect.sendToAll({ effect = SwingEffect, char = char })
+		Net.SwingEffect({ effect = SwingEffect, char = char }, HRP.CFrame)
 
 		hitStartConn:Disconnect()
 		hitStartConn = nil
@@ -366,7 +367,7 @@ function module.Attack(char, npc)
 		if not weaponTarget or weaponTarget == "" or weaponTarget == "Windup" then
 			weaponTarget = currentWeapon
 		end
-		VFX.Windup.sendToAll({ char = char, weaponTarget = weaponTarget })
+		Net.Windup({ char = char, weaponTarget = weaponTarget }, HRP.CFrame)
 	end)
 
 	hitEndConn = playSwingAnimation:GetMarkerReachedSignal("HitEnd"):Connect(function()
@@ -408,7 +409,7 @@ function module.Attack(char, npc)
 	SoundsModule.PlaySound(WeaponSounds[currentWeapon].Combat.Swing, torso)
 
 	if plr then
-		VFX.CustomShake.sendTo({ magnitude = 1, roughness = 2, fadeIn = 0, fadeOut = 0.7 }, plr)
+		Net.CustomShake({ magnitude = 1, roughness = 2, fadeIn = 0, fadeOut = 0.7 }, plr)
 	end
 end
 
@@ -466,8 +467,8 @@ function module.CancelAttack(char, npc)
 	HelpfullModule.RemoveGlobalMult(char, "swing")
 	HelpfullModule.ResetMobility(char)
 	HelpfullModule.RefundStamina(char, "Swing")
-	VFX.DestroyVFX.sendToAll({ char = char, effect = SwingEffect })
-	VFX.Highlight.sendToAll({ char = char, duration = 0.15, fill = Color3.fromRGB(167, 166, 166), outline = Color3.fromRGB(167, 166, 166) })
+	Net.DestroyVFX({ char = char, effect = SwingEffect }, HRP.CFrame)
+	Net.Highlight({ char = char, duration = 0.15, fill = Color3.fromRGB(167, 166, 166), outline = Color3.fromRGB(167, 166, 166) }, HRP.CFrame)
 	IntentService.SetIntent(char, npc, "Feint")
 
 	task.delay(0.35, function()
@@ -531,7 +532,7 @@ function module.RevengeCounter(char: Model, npc) -- TODO: Modify this to use the
 	local RevengeAnim = hum.Animator:LoadAnimation(WeaponsAnimations[currentWeapon].Combat.RevengeCounter)
 	RevengeAnim:Play()
 
-	VFX.HyprIndicator.sendToAll({ char = char, cframe = HRP.CFrame })
+	Net.HyprIndicator({ char = char, cframe = HRP.CFrame }, HRP.CFrame)
 
 	local REVENGE_CLOSE_DIST = 3.5
 

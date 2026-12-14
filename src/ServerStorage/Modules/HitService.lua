@@ -14,6 +14,7 @@ local CombatEvent = Events.Combat
 local UI_Update = Events.UI_Update
 -- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
 local VFX = require(RS.Modules.Net.VFX)
+local Net = require(RS.Modules.Net.NetworkModule)
 local MovementEvent = Events.Movement
 
 local SoundsModule = require(RS.Modules.Combat.SoundsModule)
@@ -186,27 +187,27 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		if defenderDodges and defenderDodges > 1 then -- not attacker
 			print("Dodged hitbox VFX")
 		else
-			VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Blood, cframe = Hit.CFrame, destroytime = 3 })
+			Net.CombatEffects({ effect = RS.Effects.Combat.Blood, cframe = Hit.CFrame, destroytime = 3 }, Hit.CFrame)
 		end
 
 		if isCrit then
 			if char:GetAttribute("Element") == "Astral" then
-				VFX.Highlight.sendToAll({
+				Net.Highlight({
 					char = eChar,
 					duration = 0.5,
 					fill = Color3.fromRGB(255, 0, 0),
 					outline = Color3.fromRGB(138, 0, 229),
-				})
+				}, Hit.CFrame)
 			else
-				VFX.Highlight.sendToAll({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 0, 0), outline = Color3.fromRGB(255, 0, 0) })
+				Net.Highlight({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 0, 0), outline = Color3.fromRGB(255, 0, 0) }, Hit.CFrame)
 			end
 		else
-			VFX.Highlight.sendToAll({
+			Net.Highlight({
 				char = eChar,
 				duration = 0.5,
 				fill = Color3.fromRGB(255, 255, 255),
 				outline = Color3.fromRGB(246, 211, 211),
-			})
+			}, Hit.CFrame)
 		end
 
 		SoundsModule.PlaySound(WeaponSounds[weapon].Combat.Hit, eChar.Torso)
@@ -214,7 +215,7 @@ function module.Normal_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		if defenderDodges and defenderDodges > 1 then
 			local hitAnim = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnim):Play()
-			VFX.AfterImage.sendToAll({ char = eChar, anim = hitAnim })
+			Net.AfterImage({ char = eChar, anim = hitAnim }, Hit.CFrame)
 		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
@@ -291,14 +292,14 @@ function module.Revenge_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		if revengeDefenderDodges and revengeDefenderDodges > 1 then
 			local hitAnimDodge = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnimDodge):Play()
-			VFX.AfterImage.sendToAll({ char = eChar, anim = hitAnimDodge })
+			Net.AfterImage({ char = eChar, anim = hitAnimDodge }, Hit.CFrame)
 		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
 
 		SoundsModule.PlaySound(WeaponSounds[weapon].Combat.Hit, eChar.Torso)
-		VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Blood, cframe = Hit.CFrame, destroytime = 3 })
-		VFX.Highlight.sendToAll({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 255), outline = Color3.fromRGB(246, 211, 211) })
+		Net.CombatEffects({ effect = RS.Effects.Combat.Blood, cframe = Hit.CFrame, destroytime = 3 }, Hit.CFrame)
+		Net.Highlight({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 255), outline = Color3.fromRGB(246, 211, 211) }, Hit.CFrame)
 
 		if not armoured then
 			module.BodyVelocity(eChar.HumanoidRootPart, char.HumanoidRootPart, 12, 0.2)
@@ -355,13 +356,13 @@ function module.Blink_Hitbox(char, weapon, eHum, npc, Hit, ...)
 		if blinkDefenderDodges and blinkDefenderDodges > 1 then
 			local hitAnim = WeaponsAnimations.TwinSpears.Dodge["Dodge" .. char:GetAttribute("Combo")]
 			eHum.Animator:LoadAnimation(hitAnim):Play()
-			VFX.AfterImage.sendToAll({ char = eChar, anim = hitAnim })
+			Net.AfterImage({ char = eChar, anim = hitAnim }, Hit.CFrame)
 		elseif not armoured then
 			eHum.Animator:LoadAnimation(Truehit):Play()
 		end
 
 		SoundsModule.PlaySound(WeaponSounds[weapon].Combat.Hit, eChar.Torso)
-		VFX.Highlight.sendToAll({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 255), outline = Color3.fromRGB(37, 33, 33) })
+		Net.Highlight({ char = eChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 255), outline = Color3.fromRGB(37, 33, 33) }, Hit.CFrame)
 		eHum:TakeDamage(20)
 
 		-- Same mint as Normal_Hitbox: victim + attacker both tag.

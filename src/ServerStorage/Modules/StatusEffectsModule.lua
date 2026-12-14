@@ -16,6 +16,7 @@ local VFXFolder = RS.Effects
 local UI_Update_Event = Events.UI_Update
 -- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
 local VFX = require(RS.Modules.Net.VFX)
+local Net = require(RS.Modules.Net.NetworkModule)
 
 
 -- Tables and functions
@@ -102,12 +103,15 @@ function StatusEffectsModule.ApplyStatusEffect(char,npc,effectName, stacks, Dura
 
     if plr then UI_Update_Event:FireClient(plr, "StatusEffectAdded", effectName, stacks)  end
     --VFX_Event:FireAllClients("CombatEffects", effectInfo.VFX, char.HumanoidRootPart.Position)
-    VFX.HighlightBlink.sendToAll({
-        target = char,
-        fill = effectInfo.HighlightColor,
-        duration = ActiveStatusEffects[identifier][effectName].Duration,
-        blinkSpeed = 0.5,
-    })
+    local statusHRP = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+    if statusHRP then
+        Net.HighlightBlink({
+            target = char,
+            fill = effectInfo.HighlightColor,
+            duration = ActiveStatusEffects[identifier][effectName].Duration,
+            blinkSpeed = 0.5,
+        }, statusHRP.CFrame)
+    end
     StatusEffectsModule.Signal:Fire(char,npc,"StatusEffectAdded", effectName)
 end
 

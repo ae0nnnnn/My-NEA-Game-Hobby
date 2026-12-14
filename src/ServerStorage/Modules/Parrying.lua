@@ -9,6 +9,7 @@ local SSModule = SS.Modules
 local WeaponAnimsFolder = RS.Animations.Weapons
 -- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
 local VFX = require(RS.Modules.Net.VFX)
+local Net = require(RS.Modules.Net.NetworkModule)
 local MovementEvent: RemoteEvent = Events.Movement
 
 local HelpfullModule = require(SSModule.Other.Helpful)
@@ -81,12 +82,15 @@ function ParryModule.ParryAttempt(char, npc)
 	if not ParryCD.Hypr[Identifer] or tick() - ParryCD.Hypr[Identifer] > hyprLock then -- Reversing the if statment to see if that works
 		char:SetAttribute("HyprParry", true)
 		char:SetAttribute("HyprExpire", tick() + 6 / 60)
-		VFX.HighlightBlink.sendToAll({
-			target = WeaponModel,
-			fill = Color3.new(0.980392, 0.572549, 0.003922),
-			duration = 0.1,
-			blinkSpeed = 0.1,
-		})
+		local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if hrp then
+			Net.HighlightBlink({
+				target = WeaponModel,
+				fill = Color3.new(0.980392, 0.572549, 0.003922),
+				duration = 0.1,
+				blinkSpeed = 0.1,
+			}, hrp.CFrame)
+		end
 		print(char:GetAttribute("HyprParry"))
 	end
 
