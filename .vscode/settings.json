@@ -10,5 +10,6 @@
     ".opencode/**": true,
     "graphify-out/**": true,
     "node_modules/**": true
-  }
+  },
+  "stylua.targetReleaseVersion": "latest"
 }

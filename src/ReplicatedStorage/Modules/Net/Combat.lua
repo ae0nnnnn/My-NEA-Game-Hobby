@@ -31,5 +31,21 @@ return ByteNet.defineNamespace("Combat", function()
                 Name  = ByteNet.string
             }),
         }),
+
+        Swing = ByteNet.definePacket({
+            value = ByteNet.struct({
+                char = ByteNet.inst,
+                weaponTarget = ByteNet.optional(ByteNet.string),
+            }),
+        }),
+
+        AttackIndicator = ByteNet.definePacket({
+            value = ByteNet.struct({
+                char = ByteNet.inst,
+                cframe = ByteNet.cframe,
+                weaponTarget = ByteNet.optional(ByteNet.string),
+                type = ByteNet.string,
+            }),
+        }),
     }
 end)
