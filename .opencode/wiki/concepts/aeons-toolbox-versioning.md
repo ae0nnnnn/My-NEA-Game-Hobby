@@ -25,7 +25,6 @@ Stated by the user, verbatim:
 So `1.3.2` = version 1, third feature batch, two fixes since that feature batch.
 `1.4.1` = version 1, fourth feature batch, one fix since that feature batch.
 `1.5.0` = version 1, fifth feature batch, no fixes yet since that batch.
-`1.6.0` = version 1, sixth feature batch, no fixes yet since that batch.
 
 **The patch counter is not cumulative across minor bumps.** Evidence: `1.1.1` →
 `1.2.1` kept the patch at 1 rather than climbing to 2.
@@ -56,9 +55,8 @@ Eleven zips now exist, all under `releases/` in the repo (searched all of
 | 1.4.0 | Dec 5 14:17 | + `create_rig`, `make_template.py`, `templates/rig1.blend`; `tail_bake` reworked |
 | 1.4.1 | Dec 5 15:00 | fix ripple `r_tip_scale` 2.8 → 1.0; template back at rest pose; pose gates added |
 | 1.5.0 | Dec 5 23:19 | ripple becomes a travelling pulse (`ripple_motions`, period 30, delay 5, stiff spring 0.25/0.5) |
-| 1.6.0 | Dec 13 16:34 | ripple pulse becomes a **zero-mean packet** (kills the +31° DC hang); `_bake` no longer stacks on a previous bake |
 
-Twelve zips total. **`1.1.0`, `1.2.0`, `1.3.0` and `1.3.1` do not exist.** A duplicate of 1.3.2
+Eleven zips total. **`1.1.0`, `1.2.0`, `1.3.0` and `1.3.1` do not exist.** A duplicate of 1.3.2
 also sits at `~/.tuxblox/runtime/pfx/drive_c/users/aeon/files/aeons_toolbox-1.3.2.zip`.
 
 1.4.0 is the first release to ship a **data file** (`templates/rig1.blend`,
