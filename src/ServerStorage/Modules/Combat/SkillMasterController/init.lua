@@ -4,6 +4,7 @@ local RS = game:GetService("ReplicatedStorage")
 
 -- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
 local VFX = require(RS.Modules.Net.VFX)
+local Net = require(RS.Modules.Net.NetworkModule)
 
 -- Locked STAT folders -- the client dispatcher mirrors this exact list
 -- (RS.Modules.Skills.ClientSkillMasterController.STAT_FOLDERS).
@@ -80,12 +81,14 @@ end
 -- migrated; future extras become typed fields on the Net/VFX.Skill
 -- struct instead of riding an untyped ... (the silent-drop bug class).
 function SkillMasterController.FireSkillPhase(skillName: string, phase: string, char: Model, part: number?)
-	VFX.Skill.sendToAll({
+	local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local origin = if hrp then hrp.CFrame else CFrame.new()
+	Net.Skill({
 		skillName = skillName,
 		phase = phase,
 		char = char,
 		part = part,
-	})
+	}, origin)
 end
 
 return SkillMasterController

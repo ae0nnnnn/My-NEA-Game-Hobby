@@ -9,6 +9,7 @@ local HelpfulModule = require(SSModules.Other.Helpful)
 local StatFormulas = require(RSModules.Other.StatFormulas)
 local SkillInfo = require(SSModules.Dictionaries.SkillInfo)
 local VFX = require(RSModules.Net.VFX)
+local Net = require(RSModules.Net.NetworkModule)
 local Combat = require(RSModules.Net.Combat)
 
 local WeaponsAnimations = RS.Animations.Weapons
@@ -48,7 +49,10 @@ local function PlayDodgerAnim(dodgerChar: Model, dodgeCount: number)
 	local anim = folder:FindFirstChild("Dodge" .. math.random(1, 4))
 	if anim then
 		animator:LoadAnimation(anim):Play()
-		VFX.AfterImage.sendToAll({ char = dodgerChar, anim = anim })
+		local dodgerHRP = dodgerChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if dodgerHRP then
+			Net.AfterImage({ char = dodgerChar, anim = anim }, dodgerHRP.CFrame)
+		end
 	end
 end
 

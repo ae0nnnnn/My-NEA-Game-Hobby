@@ -27,6 +27,7 @@ local AP_Table = {}
 
 -- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
 local VFX = require(RSModules.Net.VFX)
+local Net = require(RSModules.Net.NetworkModule)
 local MovementEvent: RemoteEvent = Events.Movement
 
 local SoundsModule = require(RSModules.Combat.SoundsModule)
@@ -212,15 +213,15 @@ function module.HyprParrying(char, eChar, npc)
 	local Defenderhitstop =
 		eChar.Humanoid.Animator:LoadAnimation(WeaponAnimsFolder[EcurrentWeapon].Blocking.HyprParryLanded) --- Its a a one frame animation for hitstop
 
-	VFX.HyprParry.sendToAll({ char = char, echar = eChar })
+	Net.HyprParry({ char = char, echar = eChar }, HRP.CFrame)
 
 	-- Hypr cam shake punch 1 (impact): both screens wrecked, short fade so it dies in hitstop.
 	local atkPlr = players:GetPlayerFromCharacter(char)
 	if plr then
-		VFX.CustomShake.sendTo({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 0.45 }, plr)
+		Net.CustomShake({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 0.45 }, plr)
 	end
 	if atkPlr then
-		VFX.CustomShake.sendTo({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 0.45 }, atkPlr)
+		Net.CustomShake({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 0.45 }, atkPlr)
 	end
 
 	local tag = Instance.new("ObjectValue", eChar)
@@ -246,10 +247,10 @@ function module.HyprParrying(char, eChar, npc)
 
 	-- Hypr cam shake punch 2 (release): rides the FOV 55->70 pull.
 	if plr then
-		VFX.CustomShake.sendTo({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 0.6 }, plr)
+		Net.CustomShake({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 0.6 }, plr)
 	end
 	if atkPlr then
-		VFX.CustomShake.sendTo({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 0.6 }, atkPlr)
+		Net.CustomShake({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 0.6 }, atkPlr)
 	end
 	char:SetAttribute("Stunned", false)
 	eChar:SetAttribute("Stunned", false)
@@ -346,7 +347,7 @@ function module.Parrying(char, eChar, hitPos, npc)
 		eChar:SetAttribute("Blocking", 0)
 	end
 
-	VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Parry, cframe = hitPos, destroytime = 3 })
+	Net.CombatEffects({ effect = RS.Effects.Combat.Parry, cframe = hitPos, destroytime = 3 }, hitPos)
 	SoundsModule.PlaySound(WeaponSounds[eChar:GetAttribute("CurrentWeapon")].Blocking.Parry, eChar.Torso)
 
 	local attackerIntent = IntentService.GetIntent(char, npc)
@@ -367,9 +368,9 @@ function module.Parrying(char, eChar, hitPos, npc)
 		:Play()
 	local plr = players:GetPlayerFromCharacter(char)
 	if plr then
-		VFX.CustomShake.sendTo({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 1.2 }, plr)
+		Net.CustomShake({ magnitude = 4, roughness = 8, fadeIn = 0, fadeOut = 1.2 }, plr)
 	end
-	VFX.Highlight.sendToAll({ char = eChar, duration = 1, fill = Color3.new(1, 1, 0), outline = Color3.new(0.894118, 0.607843, 0.0588235) })
+	Net.Highlight({ char = eChar, duration = 1, fill = Color3.new(1, 1, 0), outline = Color3.new(0.894118, 0.607843, 0.0588235) }, hitPos)
 
 	Result = "Parried"
 
@@ -398,12 +399,12 @@ function module.APParrying(char, eChar, hitPos, npc)
 	eChar:SetAttribute("Parrying", false)
 	eChar:SetAttribute("HyprParry", false)
 
-	VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Parry, cframe = hitPos, destroytime = 3 })
+	Net.CombatEffects({ effect = RS.Effects.Combat.Parry, cframe = hitPos, destroytime = 3 }, hitPos)
 	SoundsModule.PlaySound(WeaponSounds[eChar:GetAttribute("CurrentWeapon")].Blocking.Parry, eChar.Torso)
 
 	eChar.Humanoid.Animator:LoadAnimation(WeaponAnimsFolder[eChar:GetAttribute("CurrentWeapon")].Blocking.ParryLanded):Play()
 
-	VFX.Highlight.sendToAll({ char = eChar, duration = 0.2, fill = Color3.new(1, 1, 0), outline = Color3.new(0.894118, 0.607843, 0.0588235) })
+	Net.Highlight({ char = eChar, duration = 0.2, fill = Color3.new(1, 1, 0), outline = Color3.new(0.894118, 0.607843, 0.0588235) }, hitPos)
 
 	local attackerIntent = IntentService.GetIntent(char, npc)
 	local skillData = SkillInfo.getSkill(attackerIntent)
@@ -421,7 +422,7 @@ function module.APParrying(char, eChar, hitPos, npc)
 
 	local attackerPlr = players:GetPlayerFromCharacter(char)
 	if attackerPlr then
-		VFX.CustomShake.sendTo({ magnitude = 2, roughness = 4, fadeIn = 0, fadeOut = 0.5 }, attackerPlr)
+		Net.CustomShake({ magnitude = 2, roughness = 4, fadeIn = 0, fadeOut = 0.5 }, attackerPlr)
 	end
 
 	Result = "Parried"
@@ -430,9 +431,11 @@ function module.APParrying(char, eChar, hitPos, npc)
 end
 
 function module.GuardBreak(char)
-	VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.GuardBreak, cframe = char.HumanoidRootPart.CFrame, destroytime = 3 })
+	local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local origin = if hrp then hrp.CFrame else CFrame.new()
+	Net.CombatEffects({ effect = RS.Effects.Combat.GuardBreak, cframe = origin, destroytime = 3 }, origin)
 
-	VFX.Highlight.sendToAll({ char = char, duration = 2, fill = Color3.fromRGB(255, 255, 0), outline = Color3.fromRGB(170, 170, 0) })
+	Net.Highlight({ char = char, duration = 2, fill = Color3.fromRGB(255, 255, 0), outline = Color3.fromRGB(170, 170, 0) }, origin)
 
 	ServerCombatModule.stopAnims(char.Humanoid)
 
@@ -448,7 +451,7 @@ function module.GuardBreak(char)
 
 	local plr = players:GetPlayerFromCharacter(char)
 	if plr then
-		VFX.CustomShake.sendTo({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 2 }, plr)
+		Net.CustomShake({ magnitude = 6, roughness = 12, fadeIn = 0, fadeOut = 2 }, plr)
 	end
 
 	-- Guard-break punish pierces armour by design (earned punish).
@@ -511,7 +514,10 @@ function module.Dodging(char, eChar, hitpos)
 		local weaponFolder = currentWeapon and WeaponAnimsFolder[currentWeapon] or nil
 		local Anim = weaponFolder and weaponFolder.Dodging and weaponFolder.Dodging.None or nil
 		if Anim then
-			VFX.AfterImage.sendToAll({ char = eChar, anim = Anim })
+			local eHRP = eChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if eHRP then
+				Net.AfterImage({ char = eChar, anim = Anim }, eHRP.CFrame)
+			end
 		end
 
 		eChar:SetAttribute("Dodging", false)
@@ -598,9 +604,11 @@ function module.Blocking(char, enemyChar, damage, hitPos)
 			return Result
 		end
 
-		VFX.Highlight.sendToAll({ char = enemyChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 0), outline = Color3.fromRGB(255, 255, 0) })
+		local blockHRP = enemyChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local blockOrigin = if blockHRP then blockHRP.CFrame else hitPos
+		Net.Highlight({ char = enemyChar, duration = 0.5, fill = Color3.fromRGB(255, 255, 0), outline = Color3.fromRGB(255, 255, 0) }, blockOrigin)
 
-		VFX.CombatEffects.sendToAll({ effect = RS.Effects.Combat.Block, cframe = hitPos, destroytime = 3 })
+		Net.CombatEffects({ effect = RS.Effects.Combat.Block, cframe = hitPos, destroytime = 3 }, hitPos)
 
 		SoundsModule.PlaySound(WeaponSounds[enemyChar:GetAttribute("CurrentWeapon")].Blocking.Blocked, enemyChar.Torso)
 

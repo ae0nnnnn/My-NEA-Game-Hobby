@@ -16,6 +16,7 @@ local DodgeModule = require(RSModules.Movement.Mechnanics.Dodge)
 local SpeedMods = require(RSModules.Movement.Ultils.Speed)
 local CombatHelper = require(SS.Modules.Combat.CombatHelper)
 local PassiveManger = require(SS.Modules.Combat.PassiveManger)
+local Net = require(RSModules.Net.NetworkModule)
 
 local Events = RS.Events
 local MovementEvent: RemoteEvent = Events.Movement
@@ -58,9 +59,7 @@ local function BindExSprintEmit(char: Model, track: AnimationTrack)
 
 	local markerConn = track:GetMarkerReachedSignal("Emit"):Connect(function()
 		if char:GetAttribute("IsEXSprinting") then
-			VFX.Ex_Sprint.sendToAll({
-				char = char,
-			})
+			Net.Ex_Sprint({ char = char }, HRP.CFrame)
 		end
 	end)
 
@@ -285,12 +284,12 @@ local function HandleMovementEvent(plr, action, retriesLeft, ...)
 
 			SoundsModule.PlaySound(SFX.SFX.Movement.LeapSound, HRP)
 
-			VFX.Highlight.sendToAll({
+			Net.Highlight({
 				char = char,
 				duration = 0.9,
 				fill = Color3.fromRGB(173, 173, 173),
 				outline = Color3.fromRGB(176, 175, 175),
-			})
+			}, HRP.CFrame)
 		else
 			HRP.Anchored = false
 			Humanoid.AutoRotate = true
@@ -319,7 +318,7 @@ local function HandleMovementEvent(plr, action, retriesLeft, ...)
 		if MovementObj then
 			MovementObj.States.ISSliding = true
 			Flowmanager.OnSlideStart(MovementObj)
-			VFX.Trail.sendToAll({ char = char })
+			Net.Trail({ char = char }, HRP.CFrame)
 			ActiveSlideTrails[plr] = true
 		end
 	end
@@ -331,7 +330,7 @@ local function HandleMovementEvent(plr, action, retriesLeft, ...)
 		end
 		if ActiveSlideTrails[plr] then
 			ActiveSlideTrails[plr] = nil
-			VFX.TrailStop.sendToAll({ char = char })
+			Net.TrailStop({ char = char }, HRP.CFrame)
 		end
 	end
 
@@ -385,7 +384,7 @@ local function HandleMovementEvent(plr, action, retriesLeft, ...)
 		end
 
 		if isAir then
-			VFX.Trail.sendToAll({ char = char, duration = Config.DashDur })
+			Net.Trail({ char = char, duration = Config.DashDur }, HRP.CFrame)
 		end
 
 		-- B6 (astral-zigzag-dodge): Astral Mode2 spot dodges hold LONGER
@@ -584,8 +583,8 @@ local function HandleMovementEvent(plr, action, retriesLeft, ...)
 			end
 		end)
 
-		VFX.Highlight.sendToAll({ char = char, duration = 0.5, fill = Color3.fromRGB(173, 173, 173), outline = Color3.fromRGB(255, 255, 255) })
-		VFX.Trail.sendToAll({ char = char, duration = 0.6 })
+		Net.Highlight({ char = char, duration = 0.5, fill = Color3.fromRGB(173, 173, 173), outline = Color3.fromRGB(255, 255, 255) }, HRP.CFrame)
+		Net.Trail({ char = char, duration = 0.6 }, HRP.CFrame)
 	end
 
 	if action == "Dive" then
@@ -665,8 +664,8 @@ local function HandleMovementEvent(plr, action, retriesLeft, ...)
 	end
 
 	if action == "WallRunJump" then
-		VFX.Highlight.sendToAll({ char = char, duration = 0.4, fill = Color3.fromRGB(255, 240, 240), outline = Color3.fromRGB(235, 235, 235) })
-		VFX.Trail.sendToAll({ char = char, duration = 0.5 })
+		Net.Highlight({ char = char, duration = 0.4, fill = Color3.fromRGB(255, 240, 240), outline = Color3.fromRGB(235, 235, 235) }, HRP.CFrame)
+		Net.Trail({ char = char, duration = 0.5 }, HRP.CFrame)
 		Flowmanager.OnMechanicJump(MovementObj, "WallRunJump")
 	end
 
@@ -675,8 +674,8 @@ local function HandleMovementEvent(plr, action, retriesLeft, ...)
 		CombatHelper.ClearSwingQueue(plr)
 		-- The launch is client-side; the server mirrors the chain credit only.
 		Flowmanager.OnMechanicJump(MovementObj, "WallBounce")
-		VFX.Highlight.sendToAll({ char = char, duration = 0.4, fill = Color3.fromRGB(255, 240, 240), outline = Color3.fromRGB(235, 235, 235) })
-		VFX.Trail.sendToAll({ char = char, duration = 0.5 })
+		Net.Highlight({ char = char, duration = 0.4, fill = Color3.fromRGB(255, 240, 240), outline = Color3.fromRGB(235, 235, 235) }, HRP.CFrame)
+		Net.Trail({ char = char, duration = 0.5 }, HRP.CFrame)
 	end
 
 	if action == "DoubleJump" then
@@ -705,7 +704,7 @@ local function HandleMovementEvent(plr, action, retriesLeft, ...)
 			MovementObj.IsActing.Diving = false
 		end
 
-		VFX.Trail.sendToAll({ char = char, duration = 0.35 })
+		Net.Trail({ char = char, duration = 0.35 }, HRP.CFrame)
 
 		-- Server-side bonus window so the dodge anti-cheat budget matches reality.
 		-- os.clock() matches the client's own LastTime timebase (see DoubleJump.lua).

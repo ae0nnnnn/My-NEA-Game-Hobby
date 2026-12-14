@@ -21,6 +21,7 @@ local PassiveManger = require(SSModules.Combat.PassiveManger)
 local NpcModule = require(SSModules.Objects.npc)
 -- Stage 1 ByteNet migration: Events.VFX string actions → Net/VFX packets.
 local VFX = require(RS.Modules.Net.VFX)
+local Net = require(RS.Modules.Net.NetworkModule)
 local SoundsModule = require(RS.Modules.Combat.SoundsModule)
 local WeaponSounds = SoundService.SFX.Weapons
 
@@ -109,11 +110,11 @@ function Ut.OnHit(char, npc, state, hit, humanoid)
 	-- here would read as a hit that never landed. Karma deferral keeps it
 	-- true (the damage is real, just deferred), so DoT'd hits still read.
 	if hitConnected then
-		VFX.CombatEffects.sendToAll({
+		Net.CombatEffects({
 			effect = RS.Effects.Combat.Blood,
 			cframe = hit.CFrame,
 			destroytime = 3,
-		})
+		}, hit.CFrame)
 		SoundsModule.PlaySound(WeaponSounds[currentWeapon].Combat.Hit, eChar:FindFirstChild("Torso") or hit)
 	end
 end
