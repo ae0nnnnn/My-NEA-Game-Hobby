@@ -38,7 +38,12 @@ return ByteNet.defineNamespace("VFX", function()
 			}),
 		}),
 
-		-- SwingEffect moved to Combat.Swing
+		SwingEffect = ByteNet.definePacket({
+			value = ByteNet.struct({
+				effect = ByteNet.inst,
+				char = ByteNet.inst,
+			}),
+		}),
 
 		-- Field order reversed vs SwingEffect on the old wire (char first
 		-- here) — named fields make the swap impossible to get wrong.
@@ -90,7 +95,21 @@ return ByteNet.defineNamespace("VFX", function()
 			}),
 		}),
 
-		-- HyprIndicator + Windup collapsed into Combat.AttackIndicator
+		HyprIndicator = ByteNet.definePacket({
+			value = ByteNet.struct({
+				char = ByteNet.inst,
+				cframe = ByteNet.cframe,
+			}),
+		}),
+
+		-- weaponTarget is a STRING (animation-marker value, falls back to
+		-- currentWeapon) — not an Instance.
+		Windup = ByteNet.definePacket({
+			value = ByteNet.struct({
+				char = ByteNet.inst,
+				weaponTarget = ByteNet.string,
+			}),
+		}),
 
 		Flicker = ByteNet.definePacket({
 			value = ByteNet.struct({
