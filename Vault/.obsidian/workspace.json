@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "Documentation/Plan - Resonators, Weapon Objects, Durability-Break and Weapon Modding.md",
+                "file": "Documentation/Git Workflow - Branch, Issue, PR Discipline.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "Plan - Resonators, Weapon Objects, Durability-Break and Weapon Modding"
+              "title": "Git Workflow - Branch, Issue, PR Discipline"
             }
           }
         ]
@@ -184,6 +184,7 @@
   },
   "active": "daa8ab74065e1944",
   "lastOpenFiles": [
+    "Documentation/Plan - Resonators, Weapon Objects, Durability-Break and Weapon Modding.md",
     "Documentation/Plan - Idle Idles (AFK Cinema).md",
     "Documentation/Networking Bridge - Design Option.md",
     "Documentation/Test Log - Working Tree Verification.md",
@@ -211,7 +212,6 @@
     "Misc/MX Master 3S Bluetooth Fix - Arch.md",
     "Misc/Migrate NeKoRoSHELL to Caelestia-AW.md",
     "Decision Logs/Double Jump Stamina and IsLow Centralization.md",
-    "Misc/Celeste Freezing - Diagnosis and Fix Plan.md",
     "Misc",
     "Pasted image 20260822123346.png",
     "Decision Logs",
