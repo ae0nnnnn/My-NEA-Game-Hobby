@@ -53,6 +53,7 @@ export type MovementObjData = {
 			Speed: number, -- How fast the dodge is going
 			Stop: (reason: string?) -> (), -- reason "Cancel" = aborted, nil = ran out
 			_CurveConn: RBXScriptConnection?, -- Active dodge curve heartbeat (nil when idle)
+			_GlideConn: RBXScriptConnection?, -- The Glide concations
 		},
 
 		Dive: {
