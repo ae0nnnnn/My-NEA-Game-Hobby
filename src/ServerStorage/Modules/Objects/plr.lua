@@ -216,7 +216,10 @@ end
 
 local playertoPLR: { [Player]: PLR } = {}
 
-function plr.new(Player: Player, Slot: string): PLR
+-- isRespawn = rebuild after death or element swap (PlayerInit's CharacterAdded
+-- sees an oldPLR); false/nil = fresh login, which is the only path that
+-- applies Data.LastLocation.
+function plr.new(Player: Player, Slot: string, isRespawn: boolean?): PLR
 	local self = (
 		setmetatable({
 			IsReady = false,
@@ -271,9 +274,11 @@ function plr.new(Player: Player, Slot: string): PLR
 		task.wait(0.01)
 	end
 
+	-- Login-only placement: death/element-swap rebuilds stay at SpawnLocation.
+	-- # > 0 because Template inits LastLocation = {} (truthy) -- the old bare
+	-- `if Cframeparts` teleported fresh profiles to world origin.
 	local Cframeparts = self.Data.LastLocation
-
-	if Cframeparts then
+	if not isRespawn and Cframeparts and #Cframeparts > 0 then
 		local Cframe = CFrame.new(table.unpack(Cframeparts))
 		HRP.CFrame = Cframe
 	end
