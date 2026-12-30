@@ -233,8 +233,6 @@ function plr.new(Player: Player, Slot: string): PLR
 			Element = nil,
 			MovementObj = nil,
 			Intent = "None",
-			Talents = {},
-			Skills = {},
 			Stats = {
 				VIT = 0,
 				END = 0,
