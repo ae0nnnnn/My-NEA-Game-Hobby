@@ -258,8 +258,6 @@ export type PLRData = {
 		LuckBonus: number,
 		SpeedBonus: number,
 	},
-	Talents: {},
-	Skills: {},
 }
 
 export type PLRMethods = {
